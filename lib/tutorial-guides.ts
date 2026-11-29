@@ -354,7 +354,11 @@ export const TUTORIAL_GUIDES: Record<string, TutorialGuideEntry> = {
       'Saat jendela cetak browser terbuka, atur ukuran kertas ke A4 dan aktifkan opsi Background Graphics bila diperlukan agar tabel dan bingkai piagam tercetak sempurna.',
     paragraphs: [
       [
-        { type: 'text', value: 'Pilih jenis dokumen di tab bar (Rapor, Cover, Biodata, Piagam, Keasramaan, Jurnal Mengajar, Buku Tamu, Presensi Guru, atau Laporan TPP), lalu saring murid atau bulan bila diperlukan.' },
+        {
+          type: 'text',
+          value:
+            'Pilih jenis dokumen di tab bar (Rapor, Cover, Biodata, Penerima Rapor, Piagam, Keasramaan, Jurnal Mengajar, Buku Tamu, Presensi Guru, atau Laporan TPP), lalu saring murid atau bulan bila diperlukan.',
+        },
       ],
       [
         { type: 'text', value: 'Gunakan saklar cepat ' },

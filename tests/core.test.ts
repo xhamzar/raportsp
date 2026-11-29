@@ -39,6 +39,8 @@ import {
   formatIndoDateTime,
   formatIndoEndOfMonthDate,
   formatIndoMonthYear,
+  resolveRaporRecipientName,
+  toRomanNumeral,
 } from '../lib/utils';
 import {
   assessmentWeightSchema,
@@ -1442,9 +1444,48 @@ test('Input Nilai praktis: kalkulasi TP/STS/SAS, deskripsi DPL & Ekskul, validas
   }
 });
 
+test('Prioritas pengisian otomatis nama penerima rapor dari Data Murid', () => {
+  assert.equal(
+    resolveRaporRecipientName({
+      fatherName: '  Budi Santoso ',
+      motherName: 'Siti Aminah',
+      guardianName: 'Paman Andi',
+    }),
+    'Budi Santoso'
+  );
+  assert.equal(
+    resolveRaporRecipientName({
+      fatherName: '   ',
+      motherName: 'Siti Aminah',
+      guardianName: 'Paman Andi',
+    }),
+    'Siti Aminah'
+  );
+  assert.equal(
+    resolveRaporRecipientName({
+      fatherName: null,
+      motherName: '',
+      guardianName: 'Paman Andi',
+    }),
+    'Paman Andi'
+  );
+  assert.equal(
+    resolveRaporRecipientName({
+      fatherName: null,
+      motherName: null,
+      guardianName: null,
+    }),
+    ''
+  );
+});
 
-
-
-
-
-
+test('Konversi angka Romawi untuk peringkat piagam penghargaan', () => {
+  assert.equal(toRomanNumeral(1), 'I');
+  assert.equal(toRomanNumeral(2), 'II');
+  assert.equal(toRomanNumeral(3), 'III');
+  assert.equal(toRomanNumeral(4), 'IV');
+  assert.equal(toRomanNumeral(5), 'V');
+  assert.equal(toRomanNumeral(9), 'IX');
+  assert.equal(toRomanNumeral(10), 'X');
+  assert.equal(toRomanNumeral(0), '-');
+});

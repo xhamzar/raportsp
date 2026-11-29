@@ -1,12 +1,15 @@
 'use client';
 
 import React from 'react';
+import { Award, Trophy } from 'lucide-react';
 import type { RankedStudentEntry, TeacherTppSummaryRow } from '@/lib/server/services/print-metrics';
 import {
   formatIndoDate,
   formatIndoDateRange,
   formatIndoEndOfMonthDate,
   formatIndoMonthYear,
+  resolveRaporRecipientName,
+  toRomanNumeral,
 } from '@/lib/utils';
 
 export interface PrintSchoolInfo {
@@ -589,12 +592,118 @@ export function BiodataMuridSheet({
   );
 }
 
+export type CertificateThemeKey =
+  | 'emas_klasik'
+  | 'biru_akademik'
+  | 'zamrud_merdeka'
+  | 'minimalis_elegan';
+
+export interface CertificateThemeOption {
+  id: CertificateThemeKey;
+  label: string;
+  description: string;
+  defaultTitle: string;
+  swatchBg: string;
+  swatchText: string;
+}
+
+export const CERTIFICATE_THEME_OPTIONS: CertificateThemeOption[] = [
+  {
+    id: 'emas_klasik',
+    label: 'Emas Klasik',
+    description: 'Bingkai emas resmi bernuansa piagam tradisional',
+    defaultTitle: 'PIAGAM PENGHARGAAN',
+    swatchBg: 'bg-amber-100 border-amber-300',
+    swatchText: 'text-amber-700',
+  },
+  {
+    id: 'biru_akademik',
+    label: 'Biru Akademik',
+    description: 'Bingkai biru navy & aksen emas modern formal',
+    defaultTitle: 'SERTIFIKAT PRESTASI BELAJAR',
+    swatchBg: 'bg-[#0F2942] border-[#0F2942]',
+    swatchText: 'text-amber-300',
+  },
+  {
+    id: 'zamrud_merdeka',
+    label: 'Zamrud Merdeka',
+    description: 'Nuansa hijau zamrud segar Kurikulum Merdeka',
+    defaultTitle: 'PIAGAM BINTANG PELAJAR',
+    swatchBg: 'bg-emerald-700 border-emerald-700',
+    swatchText: 'text-white',
+  },
+  {
+    id: 'minimalis_elegan',
+    label: 'Minimalis Elegan',
+    description: 'Putih bersih hemat tinta dengan garis tegas',
+    defaultTitle: 'SERTIFIKAT PENGHARGAAN',
+    swatchBg: 'bg-white border-slate-400',
+    swatchText: 'text-slate-800',
+  },
+];
+
+const CERTIFICATE_THEME_STYLES: Record<
+  CertificateThemeKey,
+  {
+    surfaceBg: string;
+    outerBorder: string;
+    innerBorder: string;
+    cornerBg: string;
+    titleColor: string;
+    dividerBg: string;
+    badgeClass: string;
+  }
+> = {
+  emas_klasik: {
+    surfaceBg: 'bg-[#FFFDF6]',
+    outerBorder: 'border-[#D97706]',
+    innerBorder: 'border-[#F59E0B]/70',
+    cornerBg: 'bg-[#B45309]',
+    titleColor: 'text-[#451A03]',
+    dividerBg: 'bg-[#D97706]',
+    badgeClass: 'bg-[#FEF3C7] border border-[#F59E0B]/70 text-[#78350F]',
+  },
+  biru_akademik: {
+    surfaceBg: 'bg-white',
+    outerBorder: 'border-[#0F2942]',
+    innerBorder: 'border-[#D97706]/75',
+    cornerBg: 'bg-[#D97706]',
+    titleColor: 'text-[#0F2942]',
+    dividerBg: 'bg-[#D97706]',
+    badgeClass: 'bg-[#0F2942] border border-[#0F2942] text-white',
+  },
+  zamrud_merdeka: {
+    surfaceBg: 'bg-white',
+    outerBorder: 'border-[#047857]',
+    innerBorder: 'border-[#10B981]/60',
+    cornerBg: 'bg-[#065F46]',
+    titleColor: 'text-[#064E3B]',
+    dividerBg: 'bg-[#059669]',
+    badgeClass: 'bg-[#047857] border border-[#047857] text-white',
+  },
+  minimalis_elegan: {
+    surfaceBg: 'bg-white',
+    outerBorder: 'border-[#0F172A]',
+    innerBorder: 'border-slate-400',
+    cornerBg: 'bg-[#0F172A]',
+    titleColor: 'text-[#0F172A]',
+    dividerBg: 'bg-[#0F172A]',
+    badgeClass: 'bg-slate-50 border border-slate-300 text-slate-900',
+  },
+};
+
 export function PiagamPrestasiSheet({
   school,
   academicYear,
   semester,
   cls,
   entry,
+  totalStudents,
+  theme = 'emas_klasik',
+  certificateTitle,
+  certificateIntro,
+  emblemType = 'trophy',
+  showAverageScore = true,
   pageBreak,
 }: {
   school: PrintSchoolInfo;
@@ -602,76 +711,141 @@ export function PiagamPrestasiSheet({
   semester: { name: string; reportDate: string };
   cls: PrintClassInfo;
   entry: RankedStudentEntry;
+  totalStudents?: number;
+  theme?: CertificateThemeKey;
+  certificateTitle?: string;
+  certificateIntro?: string;
+  emblemType?: 'trophy' | 'logo';
+  showAverageScore?: boolean;
   pageBreak?: boolean;
 }) {
+  const themeStyle = CERTIFICATE_THEME_STYLES[theme] || CERTIFICATE_THEME_STYLES.emas_klasik;
+  const themeMeta =
+    CERTIFICATE_THEME_OPTIONS.find((t) => t.id === theme) || CERTIFICATE_THEME_OPTIONS[0];
+  const resolvedTitle = (certificateTitle || themeMeta.defaultTitle).trim() || themeMeta.defaultTitle;
+  const resolvedIntro = (certificateIntro || 'Diberikan dengan bangga kepada:').trim();
+  const schoolAddressLine = [
+    school.address,
+    school.district ? `Kec. ${school.district}` : '',
+    school.regency,
+    school.postalCode || '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const romanRank = toRomanNumeral(entry.rank);
+  const classPopulation = totalStudents && totalStudents > 0 ? totalStudents : entry.rank;
+
   return (
     <article
-      className={`bg-white text-slate-900 border border-slate-300 shadow-sm mx-auto max-w-[210mm] p-8 sm:p-10 print:border-0 print:shadow-none print:p-0 ${
+      className={`print-landscape ${themeStyle.surfaceBg} text-slate-900 border border-slate-300 shadow-sm mx-auto max-w-[297mm] p-6 sm:p-8 print:border-0 print:shadow-none print:p-0 print:max-w-none ${
         pageBreak ? 'rapor-page-break' : ''
       }`}
     >
-      <div className="border-4 border-double border-slate-900 p-8 sm:p-10 space-y-6">
-        <KopSekolah school={school} title="PIAGAM PENGHARGAAN PRESTASI BELAJAR" />
+      <div className={`relative border-[3px] ${themeStyle.outerBorder} p-2.5 min-h-[184mm] flex flex-col`}>
+        {/* Corner square accents */}
+        <span className={`pointer-events-none absolute -top-1 -left-1 w-2.5 h-2.5 ${themeStyle.cornerBg}`} />
+        <span className={`pointer-events-none absolute -top-1 -right-1 w-2.5 h-2.5 ${themeStyle.cornerBg}`} />
+        <span className={`pointer-events-none absolute -bottom-1 -left-1 w-2.5 h-2.5 ${themeStyle.cornerBg}`} />
+        <span className={`pointer-events-none absolute -bottom-1 -right-1 w-2.5 h-2.5 ${themeStyle.cornerBg}`} />
 
-        <div className="text-center space-y-2 py-2">
-          <h3 className="text-2xl font-bold uppercase tracking-[0.18em] text-[#0F2942]">
-            PIAGAM PRESTASI
-          </h3>
-          <p className="text-xs font-mono text-slate-600">
-            Nomor: 421.2/{cls.gradeLevel}0{entry.rank}/{school.npsn}/{academicYear.replace('/', '-')}
-          </p>
-        </div>
+        <div
+          className={`border ${themeStyle.innerBorder} flex-1 px-8 py-7 sm:px-14 sm:py-8 flex flex-col justify-between text-center`}
+        >
+          {/* Header Emblem + School Name */}
+          <div>
+            {emblemType === 'logo' ? (
+              <img
+                src="/api/school/logo"
+                alt={`Logo ${school.name}`}
+                referrerPolicy="no-referrer"
+                className="w-12 h-12 object-contain mx-auto"
+              />
+            ) : (
+              <div className="w-11 h-11 rounded-full bg-amber-50 border border-amber-200 flex items-center justify-center mx-auto">
+                <Trophy className="w-5 h-5 text-amber-600" />
+              </div>
+            )}
 
-        <div className="text-center space-y-4 text-sm leading-relaxed">
-          <p>Kepala Sekolah {school.name} dengan ini memberikan penghargaan setinggi-tingginya kepada:</p>
+            <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-slate-800 mt-2.5">
+              {school.name}
+            </p>
+            <p className="text-[10px] text-slate-500 mt-0.5">{schoolAddressLine}</p>
 
-          <div className="py-2 space-y-1">
-            <p className="text-xl font-bold uppercase tracking-wide text-slate-900 underline decoration-slate-400 underline-offset-4">
+            <h2
+              className={`text-2xl sm:text-[28px] font-bold uppercase tracking-[0.2em] leading-tight mt-3.5 ${themeStyle.titleColor}`}
+            >
+              {resolvedTitle}
+            </h2>
+            <div className={`w-20 h-[2px] mx-auto mt-2.5 ${themeStyle.dividerBg}`} />
+          </div>
+
+          {/* Recipient & Achievement */}
+          <div className="my-4 space-y-2.5">
+            {resolvedIntro && <p className="text-xs text-slate-600">{resolvedIntro}</p>}
+
+            <p className="text-2xl sm:text-[26px] font-bold text-slate-900 tracking-tight">
               {entry.fullName}
             </p>
-            <p className="text-xs font-mono tabular-nums text-slate-700">
-              NIS {entry.nis} · NISN {entry.nisn} · Kelas {cls.name} (Fase {cls.fase})
+
+            <p className="text-[11px] text-slate-600 tabular-nums">
+              NIS / NISN: <strong className="text-slate-800">{entry.nis}</strong> /{' '}
+              <strong className="text-slate-800">{entry.nisn}</strong> · Kelas{' '}
+              <strong className="text-slate-800">{cls.name}</strong> (Fase {cls.fase})
+            </p>
+
+            <div className="pt-1.5 pb-1 flex justify-center">
+              <div
+                className={`inline-flex items-center gap-2 px-5 py-2 rounded-md text-xs font-bold uppercase tracking-[0.12em] tabular-nums ${themeStyle.badgeClass}`}
+              >
+                <Award className="w-4 h-4 shrink-0" />
+                <span>
+                  JUARA {romanRank} · PERINGKAT KE-{entry.rank} DARI {classPopulation} SISWA
+                </span>
+              </div>
+            </div>
+
+            <p className="max-w-2xl mx-auto text-xs leading-relaxed text-slate-700 pt-1">
+              Atas prestasi belajar dan ketekunan yang sangat membanggakan pada{' '}
+              <strong className="text-slate-900">
+                {semester.name} Tahun Pelajaran {academicYear}
+              </strong>
+              {showAverageScore ? (
+                <>
+                  {' '}
+                  dengan nilai rata-rata{' '}
+                  <strong className="tabular-nums text-slate-900">
+                    {entry.averageScore.toFixed(2)}
+                  </strong>
+                </>
+              ) : null}
+              . Semoga prestasi ini menjadi motivasi untuk terus berkarya dan berakhlak mulia.
             </p>
           </div>
 
-          <div className="mx-auto max-w-md border border-slate-800 bg-slate-50 p-4 space-y-1">
-            <p className="text-xs uppercase font-semibold text-slate-600">Capaian Akademik Otomatis</p>
-            <p className="text-lg font-bold text-[#0F2942]">
-              PERINGKAT KE-{entry.rank} DI KELAS {cls.name}
-            </p>
-            <p className="text-xs font-mono tabular-nums text-slate-800">
-              Rata-rata Nilai Sumatif: <strong>{entry.averageScore.toFixed(2)}</strong> ({entry.subjectCount}{' '}
-              Mapel) · {entry.achievementPredicate}
-            </p>
-            {entry.cocurricularNotes && (
-              <p className="text-[11px] text-slate-600 pt-1">
-                Kokurikuler: {entry.cocurricularNotes}
+          {/* Signatures */}
+          <div className="rapor-signature-block grid grid-cols-2 gap-12 pt-3 text-xs text-slate-800">
+            <div className="text-center">
+              <p>Mengetahui,</p>
+              <p className="font-semibold">Kepala Sekolah</p>
+              <PrincipalSignatureArea school={school} heightClass="h-16" />
+              <p className="font-bold underline text-slate-900">{school.principalName}</p>
+              <p className="font-mono text-[10px] tabular-nums text-slate-500 mt-0.5">
+                NIP. {school.principalNip || '-'}
               </p>
-            )}
-          </div>
-
-          <p className="text-xs text-slate-700">
-            Atas ketekunan, kedisiplinan, dan prestasi belajar yang diraih selama {semester.name}{' '}
-            Tahun Ajaran {academicYear}.
-          </p>
-        </div>
-
-        <div className="rapor-signature-block grid grid-cols-2 gap-8 pt-6 text-xs">
-          <div className="text-center">
-            <p>Mengetahui,</p>
-            <p>Wali Kelas {cls.name}</p>
-            <div className="h-16" />
-            <p className="font-semibold underline">{cls.homeroomTeacherName || 'Wali Kelas'}</p>
-            <p className="font-mono text-[11px]">NIP {cls.homeroomTeacherNip || '-'}</p>
-          </div>
-          <div className="text-center">
-            <p>
-              {school.regency}, {formatIndoDate(semester.reportDate)}
-            </p>
-            <p>Kepala Sekolah</p>
-            <PrincipalSignatureArea school={school} heightClass="h-16" />
-            <p className="font-semibold underline">{school.principalName}</p>
-            <p className="font-mono text-[11px]">NIP {school.principalNip || '-'}</p>
+            </div>
+            <div className="text-center">
+              <p>
+                {school.regency}, {formatIndoDate(semester.reportDate)}
+              </p>
+              <p className="font-semibold">Wali Kelas {cls.name}</p>
+              <div className="h-16" />
+              <p className="font-bold underline text-slate-900">
+                {cls.homeroomTeacherName || 'Wali Kelas'}
+              </p>
+              <p className="font-mono text-[10px] tabular-nums text-slate-500 mt-0.5">
+                NIP. {cls.homeroomTeacherNip || '-'}
+              </p>
+            </div>
           </div>
         </div>
       </div>
@@ -1745,6 +1919,135 @@ export function LaporanTppPrintSheet({
           <PrincipalSignatureArea school={school} heightClass="h-16" />
           <p className="font-semibold underline">{school.principalName}</p>
           <p className="font-mono text-[11px]">NIP {school.principalNip || '-'}</p>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function DaftarPenerimaRaporSheet({
+  school,
+  academicYear,
+  semester,
+  cls,
+  students,
+  autoFillRecipient,
+  zigzagSignature,
+}: {
+  school: PrintSchoolInfo;
+  academicYear: string;
+  semester: { name: string; reportDate: string };
+  cls: PrintClassInfo;
+  students: PrintStudentBiodata[];
+  autoFillRecipient: boolean;
+  zigzagSignature: boolean;
+}) {
+  const showKop = school.showLetterhead !== false;
+  const metaLine = `Kelas ${cls.name} · Fase ${cls.fase} · Semester ${semester.name} · Tahun Pelajaran ${academicYear}`;
+
+  return (
+    <article className="print-portrait bg-white text-black border border-slate-300 shadow-sm mx-auto max-w-[210mm] p-8 sm:p-10 print:border-0 print:shadow-none print:p-0">
+      {showKop ? (
+        <>
+          <KopSekolah school={school} title="DOKUMEN RESMI SEKOLAH" />
+          <div className="text-center mt-5 mb-5">
+            <h2 className="text-base font-bold uppercase tracking-wide text-black">
+              DAFTAR NAMA PENERIMA RAPOR
+            </h2>
+            <p className="text-[11px] text-slate-700 mt-0.5">{metaLine}</p>
+          </div>
+        </>
+      ) : (
+        <div className="text-center pb-3 mb-5 border-b border-black">
+          <h2 className="text-base font-bold uppercase tracking-wide text-black">
+            DAFTAR NAMA PENERIMA RAPOR
+          </h2>
+          <p className="text-xs font-bold text-black mt-0.5">{school.name}</p>
+          <p className="text-[11px] text-slate-700 mt-0.5">{metaLine}</p>
+        </div>
+      )}
+
+      <table className="rapor-table w-full border-collapse border border-slate-500 text-xs mb-6">
+        <thead>
+          <tr className="bg-slate-100">
+            <th className="border border-slate-500 py-2 px-2 text-center font-bold w-14">
+              Nomor
+            </th>
+            <th className="border border-slate-500 py-2 px-3 text-left font-bold">
+              Nama Siswa
+            </th>
+            <th className="border border-slate-500 py-2 px-3 text-left font-bold w-[26%]">
+              Penerima Rapor
+            </th>
+            <th className="border border-slate-500 py-2 px-3 text-center font-bold w-[30%]">
+              Tanda Tangan
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {students.length === 0 ? (
+            <tr>
+              <td
+                colSpan={4}
+                className="border border-slate-500 py-5 px-3 text-center text-slate-500"
+              >
+                Belum ada murid terdaftar pada kelas {cls.name}.
+              </td>
+            </tr>
+          ) : (
+            students.map((stu, idx) => {
+              const rowNumber = idx + 1;
+              const isEvenZigzag = zigzagSignature && rowNumber % 2 === 0;
+              const recipientName = autoFillRecipient ? resolveRaporRecipientName(stu) : '';
+
+              return (
+                <tr key={stu.id} className={idx === 0 ? 'first-data-row' : undefined}>
+                  <td className="border border-slate-500 py-2.5 px-2 text-center tabular-nums align-middle">
+                    {rowNumber}
+                  </td>
+                  <td className="border border-slate-500 py-2.5 px-3 align-middle text-black">
+                    {stu.fullName}
+                  </td>
+                  <td className="border border-slate-500 py-2.5 px-3 align-middle text-black">
+                    {recipientName}
+                  </td>
+                  <td className="border border-slate-500 py-2.5 px-3 align-middle text-slate-700">
+                    <div
+                      className={`flex items-baseline gap-1.5 text-[11px] tabular-nums ${
+                        isEvenZigzag ? 'pl-8 sm:pl-9' : 'pl-0'
+                      }`}
+                    >
+                      <span className="shrink-0">{rowNumber}.</span>
+                      <span className="flex-1 border-b border-dotted border-slate-500 translate-y-[-2px]" />
+                    </div>
+                  </td>
+                </tr>
+              );
+            })
+          )}
+        </tbody>
+      </table>
+
+      <div className="rapor-signature-block grid grid-cols-2 gap-10 pt-4 text-xs text-black">
+        <div className="text-center">
+          <p>Mengetahui,</p>
+          <p>Kepala Sekolah</p>
+          <PrincipalSignatureArea school={school} heightClass="h-16" />
+          <p className="font-bold text-black">{school.principalName}</p>
+          <p className="text-[11px] tabular-nums text-slate-700">
+            {school.principalNip ? `NIP. ${school.principalNip}` : 'NIP. -'}
+          </p>
+        </div>
+        <div className="text-center">
+          <p>
+            {school.regency}, {formatIndoDate(semester.reportDate)}
+          </p>
+          <p>Wali Kelas {cls.name}</p>
+          <div className="h-16" />
+          <p className="font-bold text-black">{cls.homeroomTeacherName || 'Wali Kelas'}</p>
+          <p className="text-[11px] tabular-nums text-slate-700">
+            {cls.homeroomTeacherNip ? `NIP. ${cls.homeroomTeacherNip}` : 'NIP. -'}
+          </p>
         </div>
       </div>
     </article>

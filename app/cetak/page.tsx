@@ -3,7 +3,15 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Eye } from 'lucide-react';
+import {
+  Award,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  Sparkles,
+  User,
+  Users,
+} from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useApp } from '@/components/providers/AppContext';
 import { GoogleDrivePdfPreviewModal } from '@/components/print/GoogleDrivePdfPreviewModal';
@@ -25,13 +33,16 @@ import {
 import {
   BiodataMuridSheet,
   BukuTamuPrintSheet,
+  CERTIFICATE_THEME_OPTIONS,
   CoverRaporSheet,
+  DaftarPenerimaRaporSheet,
   JurnalMengajarPrintSheet,
   LaporanTppPrintSheet,
   PiagamPrestasiSheet,
   PresensiGuruPrintSheet,
   RaporAkademikSheet,
   RaporKeasramaanSheet,
+  type CertificateThemeKey,
   type DailyCalendarDay,
   type JournalPrintRow,
   type PrintClassInfo,
@@ -41,12 +52,13 @@ import {
   type TeacherDailyMatrixRow,
 } from '@/components/print/RaporDocumentSheets';
 import type { RankedStudentEntry, TeacherTppSummaryRow } from '@/lib/server/services/print-metrics';
-import { formatIndoMonthYear } from '@/lib/utils';
+import { formatIndoMonthYear, toRomanNumeral } from '@/lib/utils';
 
 type PrintDocKey =
   | ''
   | 'cover'
   | 'biodata'
+  | 'penerimaan_rapor'
   | 'rapor'
   | 'piagam'
   | 'keasramaan'
@@ -59,6 +71,7 @@ const DOC_OPTIONS: Array<{ value: Exclude<PrintDocKey, ''>; label: string }> = [
   { value: 'rapor', label: 'Rapor' },
   { value: 'cover', label: 'Cover' },
   { value: 'biodata', label: 'Biodata' },
+  { value: 'penerimaan_rapor', label: 'Penerima Rapor' },
   { value: 'piagam', label: 'Piagam' },
   { value: 'keasramaan', label: 'Keasramaan' },
   { value: 'jurnal', label: 'Jurnal Mengajar' },
@@ -129,6 +142,17 @@ function CetakInner() {
   const [showSigOverride, setShowSigOverride] = useState<boolean | null>(null);
   const [showStampOverride, setShowStampOverride] = useState<boolean | null>(null);
   const [showLetterheadOverride, setShowLetterheadOverride] = useState<boolean | null>(null);
+  const [autoFillRecipient, setAutoFillRecipient] = useState<boolean>(false);
+  const [zigzagSignature, setZigzagSignature] = useState<boolean>(true);
+  const [certificatePrintMode, setCertificatePrintMode] = useState<'single' | 'all'>('single');
+  const [certificateTheme, setCertificateTheme] = useState<CertificateThemeKey>('emas_klasik');
+  const [certificateTitle, setCertificateTitle] = useState<string>('PIAGAM PENGHARGAAN');
+  const [certificateIntro, setCertificateIntro] = useState<string>(
+    'Diberikan dengan bangga kepada:'
+  );
+  const [certificateEmblem, setCertificateEmblem] = useState<'trophy' | 'logo'>('trophy');
+  const [showAverageScore, setShowAverageScore] = useState<boolean>(true);
+  const [activeCertificateIndex, setActiveCertificateIndex] = useState<number>(0);
   const printCanvasRef = useRef<HTMLDivElement>(null);
   const [generatingPdf, setGeneratingPdf] = useState(false);
   const [pdfProgress, setPdfProgress] = useState<{ current: number; total: number } | null>(null);
@@ -221,6 +245,7 @@ function CetakInner() {
   const isStudentDoc =
     effectiveDoc === 'cover' ||
     effectiveDoc === 'biodata' ||
+    effectiveDoc === 'penerimaan_rapor' ||
     effectiveDoc === 'rapor' ||
     effectiveDoc === 'keasramaan';
   const isMonthFilterDoc =
@@ -246,9 +271,17 @@ function CetakInner() {
   const visibleRankings =
     piagamFilter === 'top3'
       ? allRankings.filter((r) => r.rank <= 3)
+      : piagamFilter === 'top5'
+      ? allRankings.filter((r) => r.rank <= 5)
       : piagamFilter === 'all'
       ? allRankings
       : allRankings.filter((r) => String(r.studentId) === piagamFilter);
+
+  const safeCertIndex =
+    visibleRankings.length > 0 ? Math.min(activeCertificateIndex, visibleRankings.length - 1) : 0;
+  const activeCertEntry = visibleRankings[safeCertIndex] || null;
+  const displayedRankings =
+    certificatePrintMode === 'single' && activeCertEntry ? [activeCertEntry] : visibleRankings;
 
   const monthLabel = monthFilter ? formatIndoMonthYear(monthFilter) : 'Semester Aktif';
 
@@ -260,7 +293,7 @@ function CetakInner() {
     showLetterheadOverride ?? school?.showLetterhead ?? centerData?.school?.showLetterhead ?? reportsData?.school?.showLetterhead ?? true;
   const isLetterheadDoc =
     effectiveDoc === 'biodata' ||
-    effectiveDoc === 'piagam' ||
+    effectiveDoc === 'penerimaan_rapor' ||
     effectiveDoc === 'buku_tamu' ||
     effectiveDoc === 'laporan_tpp';
   const hasAnySignatureAsset = Boolean(
@@ -498,24 +531,6 @@ function CetakInner() {
                 </div>
               )}
 
-              {effectiveDoc === 'piagam' && (
-                <div className="w-full sm:w-72">
-                  <Select
-                    aria-label="Penerima Piagam Peringkat"
-                    value={piagamFilter}
-                    onChange={(e) => setPiagamFilter(e.target.value)}
-                  >
-                    <option value="top3">Otomatis 3 Besar Kelas</option>
-                    <option value="all">Seluruh Murid ({allRankings.length})</option>
-                    {allRankings.map((r) => (
-                      <option key={r.studentId} value={String(r.studentId)}>
-                        #{r.rank} · {r.fullName} ({r.averageScore.toFixed(1)})
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-              )}
-
               {isMonthFilterDoc && (
                 <div className="flex items-center gap-2">
                   <div className="w-44">
@@ -535,6 +550,294 @@ function CetakInner() {
               )}
             </div>
           </div>
+
+          {effectiveDoc === 'piagam' && (
+            <div className="space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Pilih contoh desain sertifikat penghargaan untuk siswa berperingkat, cetak lanskap A4, atau ekspor ke berkas PDF.
+              </p>
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C2E] p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-100 dark:border-slate-800">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      Mode Cetak
+                    </span>
+                    <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setCertificatePrintMode('single');
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          certificatePrintMode === 'single'
+                            ? 'bg-[#1D4ED8] text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                        }`}
+                      >
+                        <User className="w-3.5 h-3.5" />
+                        <span>1 Sertifikat</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setCertificatePrintMode('all');
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          certificatePrintMode === 'all'
+                            ? 'bg-[#1D4ED8] text-white shadow-sm'
+                            : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                        }`}
+                      >
+                        <Users className="w-3.5 h-3.5" />
+                        <span className="tabular-nums">Semua ({visibleRankings.length})</span>
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                        Peringkat:
+                      </span>
+                      <div className="w-56">
+                        <Select
+                          aria-label="Penerima Piagam Peringkat"
+                          value={piagamFilter}
+                          onChange={(e) => {
+                            invalidatePdfBundle();
+                            setPiagamFilter(e.target.value);
+                            setActiveCertificateIndex(0);
+                          }}
+                        >
+                          <option value="top3">3 Besar (Juara I–III)</option>
+                          <option value="top5">5 Besar (Juara I–V)</option>
+                          <option value="all">Semua Murid ({allRankings.length})</option>
+                          {allRankings.map((r) => (
+                            <option key={r.studentId} value={String(r.studentId)}>
+                              #{r.rank} · {r.fullName} ({r.averageScore.toFixed(1)})
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-medium text-slate-600 dark:text-slate-400">
+                      Ikon Puncak:
+                    </span>
+                    <div className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setCertificateEmblem('trophy');
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          certificateEmblem === 'trophy'
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                        }`}
+                      >
+                        Ikon Piala
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setCertificateEmblem('logo');
+                        }}
+                        className={`px-2.5 py-1 text-xs font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                          certificateEmblem === 'logo'
+                            ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-sm'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                        }`}
+                      >
+                        Logo Sekolah
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4 Theme Templates */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                      <span>Pilih Contoh Desain Sertifikat</span>
+                    </span>
+                    <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Format A4 Lanskap
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    {CERTIFICATE_THEME_OPTIONS.map((opt) => {
+                      const active = certificateTheme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            invalidatePdfBundle();
+                            setCertificateTheme(opt.id);
+                            setCertificateTitle(opt.defaultTitle);
+                          }}
+                          className={`flex items-center gap-3 p-3 rounded-lg border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'border-[#1D4ED8] bg-blue-50/40 dark:bg-blue-950/25 ring-1 ring-[#1D4ED8]/30'
+                              : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] hover:border-slate-300 dark:hover:border-slate-700'
+                          }`}
+                        >
+                          <div
+                            className={`w-10 h-10 rounded-md border flex items-center justify-center shrink-0 ${opt.swatchBg} ${opt.swatchText}`}
+                          >
+                            <Award className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                              {opt.label}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                              {opt.description}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Custom Text + Average Toggle */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end pt-1">
+                  <div className="md:col-span-5">
+                    <Input
+                      label="Judul Sertifikat"
+                      value={certificateTitle}
+                      onChange={(e) => {
+                        invalidatePdfBundle();
+                        setCertificateTitle(e.target.value);
+                      }}
+                      placeholder="PIAGAM PENGHARGAAN"
+                    />
+                  </div>
+                  <div className="md:col-span-5">
+                    <Input
+                      label="Kalimat Pengantar"
+                      value={certificateIntro}
+                      onChange={(e) => {
+                        invalidatePdfBundle();
+                        setCertificateIntro(e.target.value);
+                      }}
+                      placeholder="Diberikan dengan bangga kepada:"
+                    />
+                  </div>
+                  <div className="md:col-span-2 pb-2">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={showAverageScore}
+                        onChange={(e) => {
+                          invalidatePdfBundle();
+                          setShowAverageScore(e.target.checked);
+                        }}
+                        className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
+                      />
+                      <span>Tampilkan nilai rata-rata</span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Single mode recipient navigator */}
+                {certificatePrintMode === 'single' && activeCertEntry && (
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-amber-700 dark:text-amber-400">
+                        Juara {toRomanNumeral(activeCertEntry.rank)}
+                      </span>
+                      <span className="text-slate-300 dark:text-slate-700">|</span>
+                      <span className="font-semibold text-slate-900 dark:text-slate-100">
+                        {activeCertEntry.fullName}
+                      </span>
+                      <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                        Rata-rata {activeCertEntry.averageScore.toFixed(2)} ({safeCertIndex + 1} /{' '}
+                        {visibleRankings.length})
+                      </span>
+                    </div>
+                    <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 p-0.5">
+                      <button
+                        type="button"
+                        aria-label="Juara sebelumnya"
+                        disabled={safeCertIndex <= 0}
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setActiveCertificateIndex((prev) => Math.max(0, prev - 1));
+                        }}
+                        className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronUp className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Juara berikutnya"
+                        disabled={safeCertIndex >= visibleRankings.length - 1}
+                        onClick={() => {
+                          invalidatePdfBundle();
+                          setActiveCertificateIndex((prev) =>
+                            Math.min(visibleRankings.length - 1, prev + 1)
+                          );
+                        }}
+                        className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronDown className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {effectiveDoc === 'penerimaan_rapor' && (
+            <div className="space-y-3">
+              <p className="text-xs text-slate-600 dark:text-slate-400">
+                Daftar hadir dan tanda terima pengambilan rapor dalam bentuk tabel 4 kolom yang terintegrasi dengan Data Murid.
+              </p>
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C2E] p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200 tabular-nums">
+                    Pengaturan Daftar Penerima Rapor ({visibleStudents.length} Murid)
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={autoFillRecipient}
+                      onChange={(e) => {
+                        invalidatePdfBundle();
+                        setAutoFillRecipient(e.target.checked);
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
+                    />
+                    <span>Isi otomatis kolom Penerima Rapor dari Nama Orang Tua (Data Murid)</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={zigzagSignature}
+                      onChange={(e) => {
+                        invalidatePdfBundle();
+                        setZigzagSignature(e.target.checked);
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-[#1D4ED8] focus:ring-[#1D4ED8]"
+                    />
+                    <span>Nomor tanda tangan zig-zag (1. kiri, 2. kanan)</span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Document Preview Canvas */}
@@ -575,15 +878,28 @@ function CetakInner() {
               />
             ))}
           </div>
+        ) : effectiveDoc === 'penerimaan_rapor' &&
+          effectiveCenterSchool &&
+          centerData &&
+          centerData.class ? (
+          <DaftarPenerimaRaporSheet
+            school={effectiveCenterSchool}
+            academicYear={centerData.academicYear.name}
+            semester={centerData.semester}
+            cls={centerData.class}
+            students={visibleStudents}
+            autoFillRecipient={autoFillRecipient}
+            zigzagSignature={zigzagSignature}
+          />
         ) : effectiveDoc === 'piagam' && effectiveCenterSchool && centerData && centerData.class ? (
           <div className="space-y-8">
-            {visibleRankings.length === 0 ? (
+            {displayedRankings.length === 0 ? (
               <EmptyState
                 title="Belum Ada Data Peringkat"
                 description={`Belum ada nilai sumatif tercatat pada ${activeDocLabel} kelas ${centerData.class.name}.`}
               />
             ) : (
-              visibleRankings.map((entry, idx) => (
+              displayedRankings.map((entry, idx) => (
                 <PiagamPrestasiSheet
                   key={entry.studentId}
                   school={effectiveCenterSchool}
@@ -591,7 +907,13 @@ function CetakInner() {
                   semester={centerData.semester}
                   cls={centerData.class!}
                   entry={entry}
-                  pageBreak={idx < visibleRankings.length - 1}
+                  totalStudents={allRankings.length}
+                  theme={certificateTheme}
+                  certificateTitle={certificateTitle}
+                  certificateIntro={certificateIntro}
+                  emblemType={certificateEmblem}
+                  showAverageScore={showAverageScore}
+                  pageBreak={idx < displayedRankings.length - 1}
                 />
               ))
             )}

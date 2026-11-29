@@ -75,3 +75,40 @@ export function formatIndoEndOfMonthDate(yyyyMm?: string | null): string {
   return formatIndoDate(`${y}-${m}-${String(lastDay).padStart(2, '0')}`);
 }
 
+export function resolveRaporRecipientName(student: {
+  fatherName?: string | null;
+  motherName?: string | null;
+  guardianName?: string | null;
+}): string {
+  const candidates = [student.fatherName, student.motherName, student.guardianName];
+  for (const raw of candidates) {
+    const trimmed = raw?.trim();
+    if (trimmed) return trimmed;
+  }
+  return '';
+}
+
+export function toRomanNumeral(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '-';
+  const num = Math.floor(value);
+  const table: Array<[number, string]> = [
+    [100, 'C'],
+    [90, 'XC'],
+    [50, 'L'],
+    [40, 'XL'],
+    [10, 'X'],
+    [9, 'IX'],
+    [5, 'V'],
+    [4, 'IV'],
+    [1, 'I'],
+  ];
+  let rem = num;
+  let out = '';
+  for (const [val, sym] of table) {
+    while (rem >= val) {
+      out += sym;
+      rem -= val;
+    }
+  }
+  return out;
+}

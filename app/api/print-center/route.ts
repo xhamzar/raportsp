@@ -36,6 +36,7 @@ import type { ActionName, ModuleName } from '@/lib/auth/rbac-constants';
 type PrintDocKey =
   | 'cover'
   | 'biodata'
+  | 'penerimaan_rapor'
   | 'rapor'
   | 'piagam'
   | 'keasramaan'
@@ -47,6 +48,7 @@ type PrintDocKey =
 const DOC_REQUIRED_MODULES: Record<PrintDocKey, ModuleName[]> = {
   cover: ['rapor'],
   biodata: ['rapor'],
+  penerimaan_rapor: ['rapor'],
   rapor: ['rapor'],
   piagam: ['rapor'],
   keasramaan: ['keasramaan', 'rapor'],
@@ -147,8 +149,13 @@ export async function GET(req: NextRequest) {
       hasAnyModulePermission(requiredModules, 'read'),
   };
 
-  // Class-scoped student documents: cover, biodata, piagam
-  if (docParam === 'cover' || docParam === 'biodata' || docParam === 'piagam') {
+  // Class-scoped student documents: cover, biodata, penerimaan_rapor, piagam
+  if (
+    docParam === 'cover' ||
+    docParam === 'biodata' ||
+    docParam === 'penerimaan_rapor' ||
+    docParam === 'piagam'
+  ) {
     if (!targetClass) {
       return NextResponse.json({ error: 'Rombel tidak ditemukan.' }, { status: 404 });
     }
