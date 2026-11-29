@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Eye, EyeOff, Lock, ShieldCheck, UserCheck } from 'lucide-react';
 import { AlertBox, Button, Input } from '@/components/ui/Primitives';
 import { useApp } from '@/components/providers/AppContext';
+import { APP_VERSION_INFO } from '@/lib/version';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -142,6 +143,10 @@ export default function LoginPage() {
               <UserCheck className="w-4 h-4 text-sky-300 shrink-0" />
               <span>Data demo awal: SD Negeri Nusantara 01 · NPSN 20104567 · TA 2026/2027</span>
             </div>
+            <p className="pt-2 text-[11px] text-slate-400 font-mono tabular-nums">
+              {APP_VERSION_INFO.appName} {APP_VERSION_INFO.shortLabel} ·{' '}
+              {APP_VERSION_INFO.releaseStatus} · Build {APP_VERSION_INFO.buildNumber}
+            </p>
           </div>
         </div>
 

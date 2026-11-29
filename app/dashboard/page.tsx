@@ -16,6 +16,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { useApp } from '@/components/providers/AppContext';
 import { Button, TableSkeleton } from '@/components/ui/Primitives';
 import { formatIndoDate } from '@/lib/utils';
+import { APP_VERSION_INFO } from '@/lib/version';
 
 interface DashboardData {
   school: {
@@ -124,6 +125,13 @@ export default function DashboardPage() {
                   <span className="tabular-nums">
                     Bagi Rapor {formatIndoDate(data.activeSemester?.reportDate)}
                   </span>
+                  <span aria-hidden="true">·</span>
+                  <Link
+                    href="/tentang"
+                    className="font-mono tabular-nums text-slate-500 dark:text-slate-400 hover:text-[#1D4ED8] hover:underline"
+                  >
+                    {APP_VERSION_INFO.shortLabel} ({APP_VERSION_INFO.releaseStatus})
+                  </Link>
                 </div>
               </div>
             </div>

@@ -11,6 +11,10 @@ import {
   notifications,
 } from '@/lib/server/db/schema';
 import { requireApiAuth } from '@/lib/server/auth/session';
+import {
+  isSystemUpdateAdmin,
+  maybeAutoCheckIfDailyStale,
+} from '@/lib/server/services/update-service';
 
 export async function GET(req: NextRequest) {
   await ensureSeeded();
@@ -57,6 +61,29 @@ export async function GET(req: NextRequest) {
     .where(eq(notifications.isRead, false))
     .orderBy(desc(notifications.createdAt));
 
+  let updateIndicator: {
+    hasUpdate: boolean;
+    currentVersion: string;
+    latestVersion: string;
+    bumpType: string;
+    lastCheckedAt: string | null;
+  } | null = null;
+
+  if (isSystemUpdateAdmin(auth.user)) {
+    try {
+      const summary = await maybeAutoCheckIfDailyStale();
+      updateIndicator = {
+        hasUpdate: summary.hasUpdate,
+        currentVersion: summary.currentVersion,
+        latestVersion: summary.latestVersion,
+        bumpType: summary.bumpType,
+        lastCheckedAt: summary.lastCheckedAt,
+      };
+    } catch {
+      updateIndicator = null;
+    }
+  }
+
   return NextResponse.json({
     school,
     academicYears: yearList,
@@ -66,5 +93,6 @@ export async function GET(req: NextRequest) {
     classes: classList,
     unreadNotificationCount: unreadNotifs.length,
     user: auth.user,
+    updateIndicator,
   });
 }

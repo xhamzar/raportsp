@@ -5,7 +5,7 @@ import { detectImageFormat } from '@/lib/server/services/student-photo';
 
 export const MAX_SCHOOL_ASSET_BYTES = 2 * 1024 * 1024; // 2 MB
 
-export type SchoolAssetType = 'signature' | 'stamp';
+export type SchoolAssetType = 'signature' | 'stamp' | 'regional_logo' | 'school_logo';
 
 export function getSchoolAssetUploadDir(): string {
   return path.resolve(path.dirname(getDbPath()), 'uploads', 'school');
@@ -35,7 +35,12 @@ export function saveSchoolAssetFile(
   buffer: Buffer,
   previousPath?: string | null
 ): { fileName: string; contentType: string } {
-  if (assetType !== 'signature' && assetType !== 'stamp') {
+  if (
+    assetType !== 'signature' &&
+    assetType !== 'stamp' &&
+    assetType !== 'regional_logo' &&
+    assetType !== 'school_logo'
+  ) {
     throw new Error('Jenis aset sekolah tidak valid.');
   }
   if (buffer.byteLength === 0) {

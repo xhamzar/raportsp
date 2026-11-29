@@ -4,6 +4,11 @@ import React from 'react';
 import { Award, Trophy } from 'lucide-react';
 import type { RankedStudentEntry, TeacherTppSummaryRow } from '@/lib/server/services/print-metrics';
 import {
+  type LetterheadConfig,
+  parseLetterheadConfig,
+  resolveLetterheadLines,
+} from '@/lib/letterhead';
+import {
   formatIndoDate,
   formatIndoDateRange,
   formatIndoEndOfMonthDate,
@@ -16,19 +21,26 @@ export interface PrintSchoolInfo {
   name: string;
   npsn: string;
   jenjang?: string;
+  naungan?: string;
   address: string;
   village?: string;
   district: string;
   regency: string;
   province: string;
   postalCode?: string | null;
+  phone?: string | null;
+  fax?: string | null;
   website?: string | null;
   email?: string | null;
   principalName: string;
   principalNip: string;
   logoUrl?: string | null;
+  regionalLogoPath?: string | null;
+  schoolLogoPath?: string | null;
   principalSignaturePath?: string | null;
   schoolStampPath?: string | null;
+  letterheadConfigJson?: string | null;
+  letterheadConfigOverride?: LetterheadConfig | null;
   showPrincipalSignature?: boolean;
   showSchoolStamp?: boolean;
   showLetterhead?: boolean;
@@ -198,44 +210,175 @@ function groupKeasramaan(items: KeasramaanGradeItem[]) {
   }));
 }
 
-function KopSekolah({
+function getSchoolLogoSrc(school: PrintSchoolInfo): string {
+  return school.schoolLogoPath
+    ? `/api/school/logo?v=${encodeURIComponent(school.schoolLogoPath)}`
+    : '/api/school/logo';
+}
+
+export function KopSekolah({
   school,
-  title,
-  subtitle,
+  documentTitle,
+  documentSubtitle,
   plainTitleWhenHidden = false,
+  compactPreview = false,
 }: {
   school: PrintSchoolInfo;
-  title: string;
-  subtitle?: string;
+  documentTitle?: string;
+  documentSubtitle?: string;
   plainTitleWhenHidden?: boolean;
+  compactPreview?: boolean;
 }) {
   if (school.showLetterhead === false) {
-    if (!plainTitleWhenHidden) return null;
+    if (!plainTitleWhenHidden || !documentTitle) return null;
     return (
-      <div className="text-center pb-2 mb-1">
-        <h2 className="text-sm font-bold uppercase tracking-wide text-slate-900">{title}</h2>
-        {subtitle && <p className="text-[11px] font-medium text-slate-600 mt-0.5">{subtitle}</p>}
+      <div className="text-center pb-2 mb-2">
+        <h2 className="text-sm sm:text-base font-bold uppercase tracking-wide text-black">
+          {documentTitle}
+        </h2>
+        {documentSubtitle && (
+          <p className="text-[11px] font-medium text-slate-600 mt-0.5">{documentSubtitle}</p>
+        )}
       </div>
     );
   }
 
+  const config = school.letterheadConfigOverride ?? parseLetterheadConfig(school.letterheadConfigJson);
+  const lines = resolveLetterheadLines(school, config);
+  const schoolLogoSrc = getSchoolLogoSrc(school);
+  const regionalLogoSrc = school.regionalLogoPath
+    ? `/api/school/assets?type=regional_logo&v=${encodeURIComponent(school.regionalLogoPath)}`
+    : null;
+
+  const logoSizeClass =
+    config.logoSize === 'sm'
+      ? 'w-14 h-14'
+      : config.logoSize === 'lg'
+        ? 'w-[74px] h-[74px] sm:w-20 sm:h-20'
+        : 'w-16 h-16 sm:w-[68px] sm:h-[68px]';
+  const spacerWidthClass =
+    config.logoSize === 'sm'
+      ? 'w-14'
+      : config.logoSize === 'lg'
+        ? 'w-[74px] sm:w-20'
+        : 'w-16 sm:w-[68px]';
+
+  const schoolNameSizeClass =
+    config.schoolNameSize === 'sm'
+      ? 'text-[15px] sm:text-base'
+      : config.schoolNameSize === 'lg'
+        ? 'text-lg sm:text-[21px]'
+        : 'text-base sm:text-[18px]';
+
+  const hasLeftVisual = config.showLeftLogo && (Boolean(regionalLogoSrc) || config.preset === 'dinas_1_logo_kiri');
+  const leftFallbackToSchool = config.showLeftLogo && !regionalLogoSrc && config.preset === 'dinas_1_logo_kiri';
+  const hasRightVisual = config.showRightLogo;
+
   return (
-    <div className="flex items-center gap-4 pb-3 border-b-2 border-slate-900">
-      <img
-        src="/api/school/logo"
-        alt="Logo Sekolah"
-        referrerPolicy="no-referrer"
-        className="w-16 h-16 object-cover rounded shrink-0"
-      />
-      <div className="flex-1 text-center">
-        <p className="text-[11px] font-bold uppercase tracking-wide text-slate-700">{title}</p>
-        <h2 className="text-base font-bold uppercase text-slate-900">{school.name}</h2>
-        <p className="text-[11px] text-slate-700">
-          {school.address}, Kec. {school.district}, {school.regency}, {school.province} · NPSN{' '}
-          {school.npsn}
-        </p>
-        {subtitle && <p className="text-[11px] font-medium text-slate-600 mt-0.5">{subtitle}</p>}
+    <div>
+      <div
+        className={`flex items-center gap-3 sm:gap-4 ${
+          config.fontStyle === 'serif' ? 'font-serif' : 'font-sans'
+        }`}
+      >
+        {/* Sisi Kiri: Lambang Daerah */}
+        {config.showLeftLogo && (
+          regionalLogoSrc ? (
+            <img
+              src={regionalLogoSrc}
+              alt="Lambang Daerah"
+              referrerPolicy="no-referrer"
+              className={`${logoSizeClass} object-contain shrink-0`}
+            />
+          ) : leftFallbackToSchool ? (
+            <img
+              src={schoolLogoSrc}
+              alt="Logo Instansi"
+              referrerPolicy="no-referrer"
+              className={`${logoSizeClass} object-contain shrink-0`}
+            />
+          ) : compactPreview ? (
+            <div
+              className={`${logoSizeClass} shrink-0 border border-dashed border-slate-300 rounded flex flex-col items-center justify-center text-[9px] text-slate-400 text-center px-1 leading-tight`}
+            >
+              Lambang Daerah
+            </div>
+          ) : config.textAlign === 'center' && hasRightVisual ? (
+            <div className={`${spacerWidthClass} shrink-0`} aria-hidden="true" />
+          ) : null
+        )}
+
+        {/* Blok Teks Utama */}
+        <div
+          className={`flex-1 min-w-0 ${
+            config.textAlign === 'left' ? 'text-left' : 'text-center'
+          }`}
+        >
+          {lines.line1 && (
+            <p className="text-[11px] sm:text-[13px] font-medium uppercase tracking-[0.04em] text-black leading-snug">
+              {lines.line1}
+            </p>
+          )}
+          {lines.subLine && (
+            <p className="text-[11px] sm:text-[12px] font-semibold uppercase tracking-[0.03em] text-black leading-snug">
+              {lines.subLine}
+            </p>
+          )}
+          <h2
+            className={`${schoolNameSizeClass} font-bold uppercase tracking-[0.02em] text-black leading-tight text-balance`}
+          >
+            {lines.schoolName}
+          </h2>
+          {lines.addressLine && (
+            <p className="text-[10px] sm:text-[11px] text-slate-900 leading-snug mt-0.5">
+              {lines.addressLine}
+            </p>
+          )}
+          {lines.contactLine && (
+            <p className="text-[10px] sm:text-[11px] text-slate-900 leading-snug tabular-nums">
+              {lines.contactLine}
+            </p>
+          )}
+        </div>
+
+        {/* Sisi Kanan: Logo Sekolah */}
+        {config.showRightLogo ? (
+          <img
+            src={schoolLogoSrc}
+            alt="Logo Sekolah"
+            referrerPolicy="no-referrer"
+            className={`${logoSizeClass} object-contain shrink-0`}
+          />
+        ) : config.textAlign === 'center' && (hasLeftVisual || (compactPreview && config.showLeftLogo)) ? (
+          <div className={`${spacerWidthClass} shrink-0`} aria-hidden="true" />
+        ) : null}
       </div>
+
+      {/* Garis Pemisah Kop Surat */}
+      {config.borderStyle === 'permendagri_solid' && (
+        <div className="mt-2.5 border-b-[2.5px] border-black" />
+      )}
+      {config.borderStyle === 'double_classic' && (
+        <div className="mt-2.5 space-y-[2px]">
+          <div className="border-b-[3px] border-black" />
+          <div className="border-b border-black" />
+        </div>
+      )}
+      {config.borderStyle === 'single_thin' && (
+        <div className="mt-2.5 border-b border-slate-900" />
+      )}
+
+      {/* Judul Dokumen di Bawah Garis Kop */}
+      {documentTitle && (
+        <div className="text-center mt-4 mb-3">
+          <h3 className="text-sm sm:text-base font-bold uppercase tracking-wide text-black">
+            {documentTitle}
+          </h3>
+          {documentSubtitle && (
+            <p className="text-[11px] font-medium text-slate-700 mt-0.5">{documentSubtitle}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -311,7 +454,7 @@ export function CoverRaporSheet({
 
         <div className="my-10 flex items-center justify-center">
           <img
-            src="/api/school/logo"
+            src={getSchoolLogoSrc(school)}
             alt="Lambang Sekolah"
             referrerPolicy="no-referrer"
             className="w-36 h-36 object-contain"
@@ -357,7 +500,7 @@ export function CoverRaporSheet({
           className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.09]"
         >
           <img
-            src="/api/school/logo"
+            src={getSchoolLogoSrc(school)}
             alt=""
             referrerPolicy="no-referrer"
             className="w-72 h-72 object-contain grayscale"
@@ -523,7 +666,7 @@ export function BiodataMuridSheet({
     >
       {showKop ? (
         <>
-          <KopSekolah school={school} title="DOKUMEN RESMI SEKOLAH" />
+          <KopSekolah school={school} />
           <div className="text-center mt-5 mb-6">
             <h3 className="text-lg font-bold uppercase tracking-wide text-black">
               IDENTITAS MURID
@@ -755,7 +898,7 @@ export function PiagamPrestasiSheet({
           <div>
             {emblemType === 'logo' ? (
               <img
-                src="/api/school/logo"
+                src={getSchoolLogoSrc(school)}
                 alt={`Logo ${school.name}`}
                 referrerPolicy="no-referrer"
                 className="w-12 h-12 object-contain mx-auto"
@@ -1214,7 +1357,7 @@ export function RaporKeasramaanSheet({
         className="pointer-events-none select-none absolute inset-0 flex items-center justify-center opacity-[0.08]"
       >
         <img
-          src="/api/school/logo"
+          src={getSchoolLogoSrc(school)}
           alt=""
           referrerPolicy="no-referrer"
           className="w-72 h-72 object-contain"
@@ -1409,13 +1552,22 @@ export function JurnalMengajarPrintSheet({
 
   return (
     <article className="print-landscape bg-white text-black border border-slate-300 shadow-sm mx-auto max-w-[297mm] p-8 print:border-0 print:shadow-none print:p-0 print:max-w-none">
-      <div className="text-center mb-4">
-        <h2 className="text-base font-bold uppercase tracking-wide text-black">JURNAL MENGAJAR</h2>
-        <p className="text-xs font-semibold text-black mt-0.5">{school.name}</p>
-        <p className="text-xs text-slate-700 mt-0.5">
-          Tahun Ajaran {academicYear} - Semester {semester.name}
-        </p>
-      </div>
+      {school.showLetterhead !== false ? (
+        <KopSekolah
+          school={school}
+          documentTitle="JURNAL MENGAJAR"
+          documentSubtitle={`Tahun Ajaran ${academicYear} · Semester ${semester.name}`}
+          plainTitleWhenHidden
+        />
+      ) : (
+        <div className="text-center mb-4">
+          <h2 className="text-base font-bold uppercase tracking-wide text-black">JURNAL MENGAJAR</h2>
+          <p className="text-xs font-semibold text-black mt-0.5">{school.name}</p>
+          <p className="text-xs text-slate-700 mt-0.5">
+            Tahun Ajaran {academicYear} - Semester {semester.name}
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs mb-3 text-black">
         <span>
@@ -1526,8 +1678,8 @@ export function BukuTamuPrintSheet({
     <article className="print-portrait bg-white text-slate-900 border border-slate-300 shadow-sm mx-auto max-w-[210mm] p-8 sm:p-10 print:border-0 print:shadow-none print:p-0">
       <KopSekolah
         school={school}
-        title="BUKU TAMU RESMI SEKOLAH"
-        subtitle={`${semester.name} · Periode ${monthLabel}`}
+        documentTitle="BUKU TAMU RESMI SEKOLAH"
+        documentSubtitle={`${semester.name} · Periode ${monthLabel}`}
         plainTitleWhenHidden
       />
 
@@ -1619,16 +1771,25 @@ export function PresensiGuruPrintSheet({
 
   return (
     <article className="print-landscape bg-white text-black border border-slate-300 shadow-sm mx-auto max-w-[297mm] p-6 print:border-0 print:shadow-none print:p-0 print:max-w-none">
-      <div className="text-center mb-3">
-        <h2 className="text-sm font-bold uppercase tracking-wide text-black">KEADAAN PERSONIL</h2>
-        <p className="text-xs font-semibold text-black">{school.name}</p>
-        <p className="text-[11px] text-slate-700">
-          Tahun Pelajaran {academicYear} - Semester {semester.name}
-        </p>
-        <p className="text-[11px] font-semibold text-black">
-          Bulan {monthTitle} ({learningDaysCount} hari belajar)
-        </p>
-      </div>
+      {school.showLetterhead !== false ? (
+        <KopSekolah
+          school={school}
+          documentTitle="KEADAAN PERSONIL & PRESENSI GURU"
+          documentSubtitle={`Tahun Pelajaran ${academicYear} · Semester ${semester.name} · Bulan ${monthTitle} (${learningDaysCount} hari belajar)`}
+          plainTitleWhenHidden
+        />
+      ) : (
+        <div className="text-center mb-3">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-black">KEADAAN PERSONIL</h2>
+          <p className="text-xs font-semibold text-black">{school.name}</p>
+          <p className="text-[11px] text-slate-700">
+            Tahun Pelajaran {academicYear} - Semester {semester.name}
+          </p>
+          <p className="text-[11px] font-semibold text-black">
+            Bulan {monthTitle} ({learningDaysCount} hari belajar)
+          </p>
+        </div>
+      )}
 
       <div className="overflow-x-auto print:overflow-visible">
         <table className="w-full border-collapse border border-black text-[8.5px] leading-tight">
@@ -1842,8 +2003,8 @@ export function LaporanTppPrintSheet({
     <article className="bg-white text-slate-900 border border-slate-300 shadow-sm mx-auto max-w-[210mm] p-8 sm:p-10 print:border-0 print:shadow-none print:p-0">
       <KopSekolah
         school={school}
-        title="LAPORAN DISIPLIN KERJA & TAMBAHAN PENGHASILAN PEGAWAI (TPP)"
-        subtitle={`Tahun Ajaran ${academicYear} · ${semester.name} · Periode ${monthLabel} · Basis Hari Efektif: ${effectiveWorkDays} Hari`}
+        documentTitle="LAPORAN DISIPLIN KERJA & TAMBAHAN PENGHASILAN PEGAWAI (TPP)"
+        documentSubtitle={`Tahun Ajaran ${academicYear} · ${semester.name} · Periode ${monthLabel} · Basis Hari Efektif: ${effectiveWorkDays} Hari`}
         plainTitleWhenHidden
       />
 
@@ -1949,7 +2110,7 @@ export function DaftarPenerimaRaporSheet({
     <article className="print-portrait bg-white text-black border border-slate-300 shadow-sm mx-auto max-w-[210mm] p-8 sm:p-10 print:border-0 print:shadow-none print:p-0">
       {showKop ? (
         <>
-          <KopSekolah school={school} title="DOKUMEN RESMI SEKOLAH" />
+          <KopSekolah school={school} />
           <div className="text-center mt-5 mb-5">
             <h2 className="text-base font-bold uppercase tracking-wide text-black">
               DAFTAR NAMA PENERIMA RAPOR

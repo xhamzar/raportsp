@@ -280,6 +280,7 @@ export async function ensureSeeded() {
     province: 'DKI Jakarta',
     postalCode: '10510',
     phone: '(021) 4248190',
+    fax: '(021) 4248191',
     email: 'info@sdnnusantara01.sch.id',
     website: 'https://sdnnusantara01.sch.id',
     principalName: 'Hj. Ratna Pertiwi, M.Pd.',

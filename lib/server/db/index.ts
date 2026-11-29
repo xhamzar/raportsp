@@ -126,13 +126,17 @@ function ensureTables(sqlite: Database.Database) {
       province TEXT NOT NULL,
       postal_code TEXT DEFAULT '',
       phone TEXT DEFAULT '',
+      fax TEXT DEFAULT '',
       email TEXT DEFAULT '',
       website TEXT DEFAULT '',
       principal_name TEXT NOT NULL,
       principal_nip TEXT DEFAULT '',
       logo_url TEXT DEFAULT '/images/school-crest.jpg',
+      regional_logo_path TEXT DEFAULT '',
+      school_logo_path TEXT DEFAULT '',
       principal_signature_path TEXT DEFAULT '',
       school_stamp_path TEXT DEFAULT '',
+      letterhead_config_json TEXT DEFAULT '',
       show_principal_signature INTEGER NOT NULL DEFAULT 1,
       show_school_stamp INTEGER NOT NULL DEFAULT 1,
       show_letterhead INTEGER NOT NULL DEFAULT 1,
@@ -681,6 +685,43 @@ function ensureTables(sqlite: Database.Database) {
       base_url TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS app_update_configs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      config_key TEXT NOT NULL UNIQUE,
+      source_mode TEXT NOT NULL DEFAULT 'local',
+      manifest_url TEXT NOT NULL DEFAULT '',
+      github_repo TEXT NOT NULL DEFAULT '',
+      check_interval TEXT NOT NULL DEFAULT 'daily',
+      last_checked_at TEXT,
+      last_status TEXT NOT NULL DEFAULT 'never_checked',
+      latest_version TEXT NOT NULL DEFAULT '',
+      latest_build_number TEXT NOT NULL DEFAULT '',
+      latest_release_status TEXT NOT NULL DEFAULT '',
+      latest_release_date TEXT NOT NULL DEFAULT '',
+      latest_summary TEXT NOT NULL DEFAULT '',
+      latest_download_url TEXT NOT NULL DEFAULT '',
+      latest_release_notes_url TEXT NOT NULL DEFAULT '',
+      latest_changes_json TEXT NOT NULL DEFAULT '{}',
+      used_fallback INTEGER NOT NULL DEFAULT 0,
+      last_error TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_update_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_version TEXT NOT NULL,
+      to_version TEXT NOT NULL,
+      source_mode TEXT NOT NULL,
+      backup_file_name TEXT NOT NULL,
+      backup_checksum TEXT NOT NULL,
+      status TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      download_url TEXT NOT NULL DEFAULT '',
+      executed_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Backward-compatible column migrations for existing databases
@@ -776,8 +817,12 @@ function ensureTables(sqlite: Database.Database) {
   const schoolCols = sqlite.prepare('PRAGMA table_info(schools)').all() as Array<{ name: string }>;
   const existingSchoolCols = new Set(schoolCols.map((c) => c.name));
   const schoolMigrations: Array<[string, string]> = [
+    ['fax', "TEXT DEFAULT ''"],
+    ['regional_logo_path', "TEXT DEFAULT ''"],
+    ['school_logo_path', "TEXT DEFAULT ''"],
     ['principal_signature_path', "TEXT DEFAULT ''"],
     ['school_stamp_path', "TEXT DEFAULT ''"],
+    ['letterhead_config_json', "TEXT DEFAULT ''"],
     ['show_principal_signature', 'INTEGER NOT NULL DEFAULT 1'],
     ['show_school_stamp', 'INTEGER NOT NULL DEFAULT 1'],
     ['show_letterhead', 'INTEGER NOT NULL DEFAULT 1'],

@@ -41,6 +41,7 @@ export const schoolUpdateSchema = z.object({
   province: z.string().trim().min(2, 'Provinsi wajib diisi.'),
   postalCode: z.string().trim().optional().default(''),
   phone: z.string().trim().optional().default(''),
+  fax: z.string().trim().optional().default(''),
   email: z.string().trim().email('Format email tidak valid.').or(z.literal('')).default(''),
   website: z.string().trim().optional().default(''),
   principalName: z.string().trim().min(3, 'Nama Kepala Sekolah wajib diisi.'),

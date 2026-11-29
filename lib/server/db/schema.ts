@@ -169,13 +169,17 @@ export const schools = sqliteTable('schools', {
   province: text('province').notNull(),
   postalCode: text('postal_code').default(''),
   phone: text('phone').default(''),
+  fax: text('fax').default(''),
   email: text('email').default(''),
   website: text('website').default(''),
   principalName: text('principal_name').notNull(),
   principalNip: text('principal_nip').default(''),
   logoUrl: text('logo_url').default('/images/school-crest.jpg'),
+  regionalLogoPath: text('regional_logo_path').default(''),
+  schoolLogoPath: text('school_logo_path').default(''),
   principalSignaturePath: text('principal_signature_path').default(''),
   schoolStampPath: text('school_stamp_path').default(''),
+  letterheadConfigJson: text('letterhead_config_json').default(''),
   showPrincipalSignature: integer('show_principal_signature', { mode: 'boolean' })
     .notNull()
     .default(true),
@@ -923,3 +927,41 @@ export const aiConfigs = sqliteTable('ai_configs', {
   updatedAt: text('updated_at').notNull(),
 });
 
+export const appUpdateConfigs = sqliteTable('app_update_configs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  configKey: text('config_key').notNull().unique(), // 'default'
+  sourceMode: text('source_mode').notNull().default('local'), // local | manifest_url | github_repo
+  manifestUrl: text('manifest_url').notNull().default(''),
+  githubRepo: text('github_repo').notNull().default(''),
+  checkInterval: text('check_interval').notNull().default('daily'), // manual | daily
+  lastCheckedAt: text('last_checked_at'),
+  lastStatus: text('last_status').notNull().default('never_checked'),
+  latestVersion: text('latest_version').notNull().default(''),
+  latestBuildNumber: text('latest_build_number').notNull().default(''),
+  latestReleaseStatus: text('latest_release_status').notNull().default(''),
+  latestReleaseDate: text('latest_release_date').notNull().default(''),
+  latestSummary: text('latest_summary').notNull().default(''),
+  latestDownloadUrl: text('latest_download_url').notNull().default(''),
+  latestReleaseNotesUrl: text('latest_release_notes_url').notNull().default(''),
+  latestChangesJson: text('latest_changes_json').notNull().default('{}'),
+  usedFallback: integer('used_fallback', { mode: 'boolean' }).notNull().default(false),
+  lastError: text('last_error').notNull().default(''),
+  updatedAt: text('updated_at').notNull(),
+});
+
+export const appUpdateLogs = sqliteTable('app_update_logs', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  fromVersion: text('from_version').notNull(),
+  toVersion: text('to_version').notNull(),
+  sourceMode: text('source_mode').notNull(),
+  backupFileName: text('backup_file_name').notNull(),
+  backupChecksum: text('backup_checksum').notNull(),
+  status: text('status').notNull(), // Siap Diterapkan | Selesai | Dipulihkan | Gagal
+  notes: text('notes').notNull().default(''),
+  downloadUrl: text('download_url').notNull().default(''),
+  executedByUserId: integer('executed_by_user_id').references(() => users.id, {
+    onDelete: 'set null',
+  }),
+  actorName: text('actor_name').notNull(),
+  createdAt: text('created_at').notNull(),
+});

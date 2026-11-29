@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { and, asc, desc, eq, like } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, like } from 'drizzle-orm';
 import { ensureSeeded } from '@/lib/server/db/seed';
 import { getDb } from '@/lib/server/db';
 import {
@@ -217,7 +217,7 @@ export async function GET(req: NextRequest) {
     }));
 
     if (docParam === 'piagam') {
-      const [sumRows, cocuProjects, cocuSc] = await Promise.all([
+      const [sumRows, cocuProjects] = await Promise.all([
         db
           .select({
             studentId: summativeScores.studentId,
@@ -234,17 +234,23 @@ export async function GET(req: NextRequest) {
           .select()
           .from(cocurricularProjects)
           .where(eq(cocurricularProjects.classId, targetClass.id)),
-        db.select().from(cocurricularScores),
       ]);
 
+      const projIds = cocuProjects.map((p) => p.id);
+      const cocuSc =
+        projIds.length > 0
+          ? await db
+              .select()
+              .from(cocurricularScores)
+              .where(inArray(cocurricularScores.projectId, projIds))
+          : [];
+
       const projTitleMap = new Map(cocuProjects.map((p) => [p.id, p.title]));
-      const cocuRows = cocuSc
-        .filter((c) => projTitleMap.has(c.projectId))
-        .map((c) => ({
-          studentId: c.studentId,
-          title: projTitleMap.get(c.projectId) || 'Kokurikuler',
-          predicate: c.predicate,
-        }));
+      const cocuRows = cocuSc.map((c) => ({
+        studentId: c.studentId,
+        title: projTitleMap.get(c.projectId) || 'Kokurikuler',
+        predicate: c.predicate,
+      }));
 
       const rankings = computeClassRanking(
         roster.map((r) => ({

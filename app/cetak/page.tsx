@@ -2,25 +2,43 @@
 
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import {
   Award,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Eye,
+  SlidersHorizontal,
   Sparkles,
   User,
   Users,
 } from 'lucide-react';
 import { AppShell } from '@/components/layout/AppShell';
 import { useApp } from '@/components/providers/AppContext';
-import { GoogleDrivePdfPreviewModal } from '@/components/print/GoogleDrivePdfPreviewModal';
 import {
   buildPdfFileName,
   renderPrintContainerToPdf,
   triggerPdfDownload,
   type RenderedPdfBundle,
 } from '@/lib/pdf-renderer';
+import { parseLetterheadConfig, type LetterheadConfig } from '@/lib/letterhead';
+
+const GoogleDrivePdfPreviewModal = dynamic(
+  () =>
+    import('@/components/print/GoogleDrivePdfPreviewModal').then(
+      (m) => m.GoogleDrivePdfPreviewModal
+    ),
+  { ssr: false }
+);
+
+const LetterheadDesigner = dynamic(
+  () =>
+    import('@/components/print/LetterheadDesigner').then((m) => m.LetterheadDesigner),
+  { ssr: false }
+);
 import {
   Button,
   EmptyState,
@@ -114,6 +132,7 @@ interface ReportsPayload {
   class: PrintClassInfo;
   availableDecisions?: string[];
   keasramaanEnabled?: boolean;
+  rosterStudents?: Array<{ id: number; nisn: string; nis: string; fullName: string }>;
   reports: ReportCardData[];
 }
 
@@ -134,7 +153,9 @@ function CetakInner() {
 
   const initialDoc = (searchParams.get('doc') || '') as PrintDocKey;
   const [selectedDoc, setSelectedDoc] = useState<PrintDocKey>(initialDoc);
-  const [selectedStudentId, setSelectedStudentId] = useState<string>('all');
+  const [selectedStudentId, setSelectedStudentId] = useState<string>(
+    initialDoc === 'penerimaan_rapor' ? 'all' : 'first'
+  );
   const [piagamFilter, setPiagamFilter] = useState<string>('top3');
   const [monthFilter, setMonthFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
@@ -142,6 +163,9 @@ function CetakInner() {
   const [showSigOverride, setShowSigOverride] = useState<boolean | null>(null);
   const [showStampOverride, setShowStampOverride] = useState<boolean | null>(null);
   const [showLetterheadOverride, setShowLetterheadOverride] = useState<boolean | null>(null);
+  const [letterheadPanelOpen, setLetterheadPanelOpen] = useState<boolean>(false);
+  const [letterheadOverride, setLetterheadOverride] = useState<LetterheadConfig | null>(null);
+  const [savingLetterhead, setSavingLetterhead] = useState<boolean>(false);
   const [autoFillRecipient, setAutoFillRecipient] = useState<boolean>(false);
   const [zigzagSignature, setZigzagSignature] = useState<boolean>(true);
   const [certificatePrintMode, setCertificatePrintMode] = useState<'single' | 'all'>('single');
@@ -161,6 +185,14 @@ function CetakInner() {
 
   const [centerData, setCenterData] = useState<PrintCenterPayload | null>(null);
   const [reportsData, setReportsData] = useState<ReportsPayload | null>(null);
+
+  // In-memory session caches for instant tab & student switching
+  const rosterCenterCacheRef = useRef<Map<number, PrintCenterPayload>>(new Map());
+  const otherCenterCacheRef = useRef<Map<string, PrintCenterPayload>>(new Map());
+  const reportsMetaCacheRef = useRef<Map<number, ReportsPayload>>(new Map());
+  const reportsByStudentCacheRef = useRef<Map<string, ReportCardData>>(new Map());
+  const reportsAllLoadedRef = useRef<Set<number>>(new Set());
+  const requestSeqRef = useRef<number>(0);
 
   const permittedDocs = useMemo(
     () =>
@@ -183,14 +215,32 @@ function CetakInner() {
 
   useEffect(() => {
     const paramDoc = (searchParams.get('doc') || '') as PrintDocKey;
-    if (paramDoc && DOC_OPTIONS.some((o) => o.value === paramDoc)) {
-      Promise.resolve().then(() => setSelectedDoc(paramDoc));
+    if (paramDoc && DOC_OPTIONS.some((o) => o.value === paramDoc) && paramDoc !== selectedDoc) {
+      Promise.resolve().then(() => {
+        setSelectedDoc(paramDoc);
+        setSelectedStudentId(paramDoc === 'penerimaan_rapor' ? 'all' : 'first');
+      });
     } else if (user && !selectedDoc && defaultDoc) {
-      Promise.resolve().then(() => setSelectedDoc(defaultDoc));
+      Promise.resolve().then(() => {
+        setSelectedDoc(defaultDoc);
+        setSelectedStudentId(defaultDoc === 'penerimaan_rapor' ? 'all' : 'first');
+      });
     }
   }, [searchParams, user, selectedDoc, defaultDoc]);
 
   const effectiveDoc: PrintDocKey = selectedDoc || defaultDoc;
+  const classCacheKey = selectedClassId || 0;
+
+  const prevClassIdRef = useRef<number | null>(selectedClassId);
+  useEffect(() => {
+    if (prevClassIdRef.current !== selectedClassId) {
+      prevClassIdRef.current = selectedClassId;
+      Promise.resolve().then(() => {
+        setSelectedStudentId(effectiveDoc === 'penerimaan_rapor' ? 'all' : 'first');
+        setActiveCertificateIndex(0);
+      });
+    }
+  }, [selectedClassId, effectiveDoc]);
 
   const loadDocument = useCallback(async () => {
     if (!effectiveDoc) {
@@ -200,40 +250,136 @@ function CetakInner() {
       return;
     }
 
-    setLoading(true);
+    const reqId = ++requestSeqRef.current;
     setErrorMsg('');
 
     try {
       if (effectiveDoc === 'rapor' || effectiveDoc === 'keasramaan') {
+        const cachedMeta = reportsMetaCacheRef.current.get(classCacheKey);
+        const wantAll = selectedStudentId === 'all';
+        const resolvedSid =
+          selectedStudentId === 'first'
+            ? cachedMeta?.rosterStudents?.[0]?.id
+              ? String(cachedMeta.rosterStudents[0].id)
+              : 'first'
+            : selectedStudentId;
+
+        if (cachedMeta) {
+          if (wantAll && reportsAllLoadedRef.current.has(classCacheKey)) {
+            const allReports = (cachedMeta.rosterStudents || [])
+              .map((s) => reportsByStudentCacheRef.current.get(`${classCacheKey}:${s.id}`))
+              .filter((r): r is ReportCardData => Boolean(r));
+            setReportsData({ ...cachedMeta, reports: allReports });
+            setLoading(false);
+            return;
+          }
+          if (!wantAll && resolvedSid !== 'first') {
+            const cachedRep = reportsByStudentCacheRef.current.get(
+              `${classCacheKey}:${resolvedSid}`
+            );
+            if (cachedRep) {
+              setReportsData({ ...cachedMeta, reports: [cachedRep] });
+              setLoading(false);
+              return;
+            }
+          }
+        }
+
+        setLoading(true);
         const params = new URLSearchParams();
         if (selectedClassId) params.set('classId', String(selectedClassId));
+        if (!wantAll) {
+          params.set('studentId', resolvedSid || 'first');
+        }
         const res = await fetch(`/api/reports?${params.toString()}`, { cache: 'no-store' });
-        const json = await res.json();
+        const json: ReportsPayload & { error?: string } = await res.json();
+        if (requestSeqRef.current !== reqId) return;
+
         if (!res.ok) {
           setErrorMsg(json.error || 'Gagal memuat data rapor.');
           setReportsData(null);
         } else {
+          const resolvedClassId = json.class?.id || classCacheKey;
+          const basePayload: ReportsPayload = {
+            ...json,
+            reports: [],
+          };
+          reportsMetaCacheRef.current.set(classCacheKey, basePayload);
+          reportsMetaCacheRef.current.set(resolvedClassId, basePayload);
+
+          for (const rep of json.reports || []) {
+            reportsByStudentCacheRef.current.set(`${classCacheKey}:${rep.student.id}`, rep);
+            reportsByStudentCacheRef.current.set(`${resolvedClassId}:${rep.student.id}`, rep);
+          }
+          if (wantAll) {
+            reportsAllLoadedRef.current.add(classCacheKey);
+            reportsAllLoadedRef.current.add(resolvedClassId);
+          }
           setReportsData(json);
         }
-      } else {
+      } else if (
+        effectiveDoc === 'cover' ||
+        effectiveDoc === 'biodata' ||
+        effectiveDoc === 'penerimaan_rapor'
+      ) {
+        const cachedRoster = rosterCenterCacheRef.current.get(classCacheKey);
+        if (cachedRoster) {
+          setCenterData(cachedRoster);
+          setLoading(false);
+          return;
+        }
+
+        setLoading(true);
         const params = new URLSearchParams({ doc: effectiveDoc });
         if (selectedClassId) params.set('classId', String(selectedClassId));
-        if (monthFilter) params.set('month', monthFilter);
         const res = await fetch(`/api/print-center?${params.toString()}`, { cache: 'no-store' });
-        const json = await res.json();
+        const json: PrintCenterPayload & { error?: string } = await res.json();
+        if (requestSeqRef.current !== reqId) return;
+
         if (!res.ok) {
           setErrorMsg(json.error || 'Gagal memuat dokumen cetak.');
           setCenterData(null);
         } else {
+          const resolvedClassId = json.class?.id || classCacheKey;
+          rosterCenterCacheRef.current.set(classCacheKey, json);
+          rosterCenterCacheRef.current.set(resolvedClassId, json);
+          setCenterData(json);
+        }
+      } else {
+        const cacheKey = `${effectiveDoc}:${classCacheKey}:${monthFilter}`;
+        const cachedOther = otherCenterCacheRef.current.get(cacheKey);
+        if (cachedOther) {
+          setCenterData(cachedOther);
+          setLoading(false);
+          return;
+        }
+
+        setLoading(true);
+        const params = new URLSearchParams({ doc: effectiveDoc });
+        if (selectedClassId) params.set('classId', String(selectedClassId));
+        if (monthFilter) params.set('month', monthFilter);
+        const res = await fetch(`/api/print-center?${params.toString()}`, { cache: 'no-store' });
+        const json: PrintCenterPayload & { error?: string } = await res.json();
+        if (requestSeqRef.current !== reqId) return;
+
+        if (!res.ok) {
+          setErrorMsg(json.error || 'Gagal memuat dokumen cetak.');
+          setCenterData(null);
+        } else {
+          otherCenterCacheRef.current.set(cacheKey, json);
           setCenterData(json);
         }
       }
     } catch {
-      setErrorMsg('Koneksi terputus saat memuat pratinjau dokumen cetak.');
+      if (requestSeqRef.current === reqId) {
+        setErrorMsg('Koneksi terputus saat memuat pratinjau dokumen cetak.');
+      }
     } finally {
-      setLoading(false);
+      if (requestSeqRef.current === reqId) {
+        setLoading(false);
+      }
     }
-  }, [effectiveDoc, selectedClassId, monthFilter]);
+  }, [effectiveDoc, selectedClassId, classCacheKey, monthFilter, selectedStudentId]);
 
   useEffect(() => {
     Promise.resolve().then(() => {
@@ -242,46 +388,77 @@ function CetakInner() {
   }, [loadDocument]);
 
   const activeDocLabel = DOC_OPTIONS.find((o) => o.value === effectiveDoc)?.label || 'Cetak';
-  const isStudentDoc =
+  const isSingleDefaultDoc =
     effectiveDoc === 'cover' ||
     effectiveDoc === 'biodata' ||
-    effectiveDoc === 'penerimaan_rapor' ||
     effectiveDoc === 'rapor' ||
     effectiveDoc === 'keasramaan';
+  const isStudentDoc = isSingleDefaultDoc || effectiveDoc === 'penerimaan_rapor';
   const isMonthFilterDoc =
     effectiveDoc === 'jurnal' ||
     effectiveDoc === 'buku_tamu' ||
     effectiveDoc === 'presensi_guru' ||
     effectiveDoc === 'laporan_tpp';
 
-  const studentOptions =
-    effectiveDoc === 'rapor' || effectiveDoc === 'keasramaan'
-      ? (reportsData?.reports || []).map((r) => r.student)
-      : centerData?.students || [];
+  const studentOptions = useMemo(() => {
+    if (effectiveDoc === 'rapor' || effectiveDoc === 'keasramaan') {
+      return reportsData?.rosterStudents || (reportsData?.reports || []).map((r) => r.student);
+    }
+    return centerData?.students || [];
+  }, [effectiveDoc, reportsData, centerData]);
 
-  const visibleStudents = (centerData?.students || []).filter(
-    (s) => selectedStudentId === 'all' || String(s.id) === selectedStudentId
+  const effectiveStudentId =
+    selectedStudentId === 'first'
+      ? studentOptions[0]
+        ? String(studentOptions[0].id)
+        : 'all'
+      : selectedStudentId;
+
+  const activeStudentIndex = useMemo(() => {
+    if (effectiveStudentId === 'all' || studentOptions.length === 0) return -1;
+    return studentOptions.findIndex((s) => String(s.id) === effectiveStudentId);
+  }, [effectiveStudentId, studentOptions]);
+
+  const activeStudentMeta =
+    activeStudentIndex >= 0 ? studentOptions[activeStudentIndex] : null;
+
+  const visibleStudents = useMemo(
+    () =>
+      (centerData?.students || []).filter(
+        (s) => effectiveStudentId === 'all' || String(s.id) === effectiveStudentId
+      ),
+    [centerData?.students, effectiveStudentId]
   );
 
-  const visibleReports = (reportsData?.reports || []).filter(
-    (r) => selectedStudentId === 'all' || String(r.student.id) === selectedStudentId
+  const visibleReports = useMemo(
+    () =>
+      (reportsData?.reports || []).filter(
+        (r) => effectiveStudentId === 'all' || String(r.student.id) === effectiveStudentId
+      ),
+    [reportsData?.reports, effectiveStudentId]
   );
 
-  const allRankings = centerData?.rankings || [];
-  const visibleRankings =
-    piagamFilter === 'top3'
-      ? allRankings.filter((r) => r.rank <= 3)
-      : piagamFilter === 'top5'
-      ? allRankings.filter((r) => r.rank <= 5)
-      : piagamFilter === 'all'
-      ? allRankings
-      : allRankings.filter((r) => String(r.studentId) === piagamFilter);
+  const allRankings = useMemo(() => centerData?.rankings || [], [centerData?.rankings]);
+  const visibleRankings = useMemo(
+    () =>
+      piagamFilter === 'top3'
+        ? allRankings.filter((r) => r.rank <= 3)
+        : piagamFilter === 'top5'
+        ? allRankings.filter((r) => r.rank <= 5)
+        : piagamFilter === 'all'
+        ? allRankings
+        : allRankings.filter((r) => String(r.studentId) === piagamFilter),
+    [allRankings, piagamFilter]
+  );
 
   const safeCertIndex =
     visibleRankings.length > 0 ? Math.min(activeCertificateIndex, visibleRankings.length - 1) : 0;
   const activeCertEntry = visibleRankings[safeCertIndex] || null;
-  const displayedRankings =
-    certificatePrintMode === 'single' && activeCertEntry ? [activeCertEntry] : visibleRankings;
+  const displayedRankings = useMemo(
+    () =>
+      certificatePrintMode === 'single' && activeCertEntry ? [activeCertEntry] : visibleRankings,
+    [certificatePrintMode, activeCertEntry, visibleRankings]
+  );
 
   const monthLabel = monthFilter ? formatIndoMonthYear(monthFilter) : 'Semester Aktif';
 
@@ -294,8 +471,20 @@ function CetakInner() {
   const isLetterheadDoc =
     effectiveDoc === 'biodata' ||
     effectiveDoc === 'penerimaan_rapor' ||
+    effectiveDoc === 'jurnal' ||
     effectiveDoc === 'buku_tamu' ||
+    effectiveDoc === 'presensi_guru' ||
     effectiveDoc === 'laporan_tpp';
+  const effectiveLetterheadConfig = useMemo(
+    () =>
+      letterheadOverride ??
+      parseLetterheadConfig(
+        school?.letterheadConfigJson ??
+          centerData?.school?.letterheadConfigJson ??
+          reportsData?.school?.letterheadConfigJson
+      ),
+    [letterheadOverride, school, centerData, reportsData]
+  );
   const hasAnySignatureAsset = Boolean(
     school?.principalSignaturePath ||
       centerData?.school?.principalSignaturePath ||
@@ -323,30 +512,77 @@ function CetakInner() {
         body: JSON.stringify({ [field]: next }),
       });
       if (res.ok) {
-        await refreshContext();
+        void refreshContext();
       } else {
         notify('error', 'Gagal menyimpan preferensi tampilan.');
       }
     }
   };
 
-  const effectiveCenterSchool: PrintSchoolInfo | undefined = centerData?.school
-    ? {
-        ...centerData.school,
-        showPrincipalSignature: effectiveShowSig,
-        showSchoolStamp: effectiveShowStamp,
-        showLetterhead: effectiveShowLetterhead,
+  const handleSaveLetterheadConfig = async (configToSave: LetterheadConfig) => {
+    if (!can('sekolah', 'update')) return;
+    setSavingLetterhead(true);
+    try {
+      const res = await fetch('/api/school/assets', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ letterheadConfig: configToSave }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        notify('error', j.error || 'Gagal menyimpan pengaturan kop surat.');
+        return;
       }
-    : undefined;
+      rosterCenterCacheRef.current.clear();
+      otherCenterCacheRef.current.clear();
+      reportsMetaCacheRef.current.clear();
+      setLetterheadOverride(null);
+      await refreshContext();
+      notify('success', 'Pengaturan kop surat disimpan permanen untuk sekolah.');
+    } finally {
+      setSavingLetterhead(false);
+    }
+  };
 
-  const effectiveReportsSchool: PrintSchoolInfo | undefined = reportsData?.school
-    ? {
-        ...reportsData.school,
-        showPrincipalSignature: effectiveShowSig,
-        showSchoolStamp: effectiveShowStamp,
-        showLetterhead: effectiveShowLetterhead,
-      }
-    : undefined;
+  const effectiveCenterSchool: PrintSchoolInfo | undefined = useMemo(
+    () =>
+      centerData?.school
+        ? {
+            ...centerData.school,
+            showPrincipalSignature: effectiveShowSig,
+            showSchoolStamp: effectiveShowStamp,
+            showLetterhead: effectiveShowLetterhead,
+            letterheadConfigOverride: effectiveLetterheadConfig,
+          }
+        : undefined,
+    [
+      centerData,
+      effectiveShowSig,
+      effectiveShowStamp,
+      effectiveShowLetterhead,
+      effectiveLetterheadConfig,
+    ]
+  );
+
+  const effectiveReportsSchool: PrintSchoolInfo | undefined = useMemo(
+    () =>
+      reportsData?.school
+        ? {
+            ...reportsData.school,
+            showPrincipalSignature: effectiveShowSig,
+            showSchoolStamp: effectiveShowStamp,
+            showLetterhead: effectiveShowLetterhead,
+            letterheadConfigOverride: effectiveLetterheadConfig,
+          }
+        : undefined,
+    [
+      reportsData,
+      effectiveShowSig,
+      effectiveShowStamp,
+      effectiveShowLetterhead,
+      effectiveLetterheadConfig,
+    ]
+  );
 
   useEffect(() => {
     return () => {
@@ -370,7 +606,11 @@ function CetakInner() {
     try {
       const classLabel = selectedClass ? `Kelas_${selectedClass.name}` : 'Semua_Kelas';
       const periodLabel = monthFilter || activeYear?.name || '2026-2027';
-      const fileName = buildPdfFileName([activeDocLabel, classLabel, periodLabel]);
+      const singleName =
+        isSingleDefaultDoc && effectiveStudentId !== 'all' && activeStudentMeta
+          ? activeStudentMeta.fullName
+          : null;
+      const fileName = buildPdfFileName([activeDocLabel, classLabel, singleName, periodLabel]);
       const bundle = await renderPrintContainerToPdf(printCanvasRef.current, {
         fileName,
         onProgress: (current, total) => setPdfProgress({ current, total }),
@@ -452,6 +692,18 @@ function CetakInner() {
                           }}
                           label="Kop Surat"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setLetterheadPanelOpen((prev) => !prev)}
+                          className={`inline-flex items-center gap-1.5 text-xs font-medium px-2 py-1 rounded transition-colors cursor-pointer whitespace-nowrap ${
+                            letterheadPanelOpen
+                              ? 'bg-blue-50 text-[#1D4ED8] dark:bg-blue-950/50 dark:text-blue-300'
+                              : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          Atur Kop
+                        </button>
                         <span className="h-4 w-px bg-slate-200 dark:bg-slate-700" aria-hidden="true" />
                       </>
                     )}
@@ -506,8 +758,10 @@ function CetakInner() {
               items={permittedDocs.map((opt) => ({ id: opt.value, label: opt.label }))}
               activeId={effectiveDoc}
               onChange={(id) => {
-                setSelectedDoc(id as PrintDocKey);
-                setSelectedStudentId('all');
+                const nextDoc = id as PrintDocKey;
+                invalidatePdfBundle();
+                setSelectedDoc(nextDoc);
+                setSelectedStudentId(nextDoc === 'penerimaan_rapor' ? 'all' : 'first');
               }}
             />
 
@@ -516,15 +770,18 @@ function CetakInner() {
                 <div className="w-full sm:w-72">
                   <Select
                     aria-label="Filter Peserta Didik"
-                    value={selectedStudentId}
-                    onChange={(e) => setSelectedStudentId(e.target.value)}
+                    value={effectiveStudentId}
+                    onChange={(e) => {
+                      invalidatePdfBundle();
+                      setSelectedStudentId(e.target.value);
+                    }}
                   >
                     <option value="all">
                       Semua Murid ({studentOptions.length} Murid)
                     </option>
-                    {studentOptions.map((s) => (
+                    {studentOptions.map((s, idx) => (
                       <option key={s.id} value={String(s.id)}>
-                        {s.fullName} (NISN {s.nisn})
+                        {idx + 1}. {s.fullName} (NISN {s.nisn})
                       </option>
                     ))}
                   </Select>
@@ -538,11 +795,21 @@ function CetakInner() {
                       aria-label="Filter Bulan"
                       type="month"
                       value={monthFilter}
-                      onChange={(e) => setMonthFilter(e.target.value)}
+                      onChange={(e) => {
+                        invalidatePdfBundle();
+                        setMonthFilter(e.target.value);
+                      }}
                     />
                   </div>
                   {monthFilter && (
-                    <Button variant="outline" size="sm" onClick={() => setMonthFilter('')}>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        invalidatePdfBundle();
+                        setMonthFilter('');
+                      }}
+                    >
                       Reset
                     </Button>
                   )}
@@ -550,6 +817,110 @@ function CetakInner() {
               )}
             </div>
           </div>
+
+          {isLetterheadDoc && letterheadPanelOpen && (effectiveCenterSchool || school) && (
+            <LetterheadDesigner
+              mode="compact"
+              school={(effectiveCenterSchool || school) as PrintSchoolInfo}
+              config={effectiveLetterheadConfig}
+              showLetterhead={effectiveShowLetterhead}
+              canUpdateSchool={can('sekolah', 'update')}
+              onChangeConfig={(next) => {
+                invalidatePdfBundle();
+                setLetterheadOverride(next);
+              }}
+              onToggleShowLetterhead={(next) => {
+                invalidatePdfBundle();
+                void handleQuickToggle('showLetterhead', next);
+              }}
+              onSaveConfig={handleSaveLetterheadConfig}
+              savingConfig={savingLetterhead}
+              onClose={() => setLetterheadPanelOpen(false)}
+            />
+          )}
+
+          {isSingleDefaultDoc && studentOptions.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111C2E] px-3.5 py-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                {effectiveStudentId === 'all' ? (
+                  <span className="font-medium text-slate-700 dark:text-slate-300 tabular-nums">
+                    Menampilkan seluruh <strong className="text-slate-900 dark:text-slate-100">{studentOptions.length}</strong> murid sekaligus
+                  </span>
+                ) : activeStudentMeta ? (
+                  <>
+                    <span className="font-semibold text-[#1D4ED8] dark:text-[#60A5FA] tabular-nums">
+                      Murid {activeStudentIndex + 1} / {studentOptions.length}
+                    </span>
+                    <span className="text-slate-300 dark:text-slate-700">·</span>
+                    <span className="font-semibold text-slate-900 dark:text-slate-100">
+                      {activeStudentMeta.fullName}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                      NISN {activeStudentMeta.nisn}
+                    </span>
+                  </>
+                ) : null}
+              </div>
+
+              <div className="flex items-center gap-2">
+                {effectiveStudentId !== 'all' ? (
+                  <>
+                    <div className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 p-0.5">
+                      <button
+                        type="button"
+                        aria-label="Murid sebelumnya"
+                        disabled={activeStudentIndex <= 0}
+                        onClick={() => {
+                          if (activeStudentIndex > 0) {
+                            invalidatePdfBundle();
+                            setSelectedStudentId(String(studentOptions[activeStudentIndex - 1].id));
+                          }
+                        }}
+                        className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Murid berikutnya"
+                        disabled={activeStudentIndex < 0 || activeStudentIndex >= studentOptions.length - 1}
+                        onClick={() => {
+                          if (activeStudentIndex >= 0 && activeStudentIndex < studentOptions.length - 1) {
+                            invalidatePdfBundle();
+                            setSelectedStudentId(String(studentOptions[activeStudentIndex + 1].id));
+                          }
+                        }}
+                        className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        invalidatePdfBundle();
+                        setSelectedStudentId('all');
+                      }}
+                    >
+                      Semua ({studentOptions.length})
+                    </Button>
+                  </>
+                ) : (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      invalidatePdfBundle();
+                      setSelectedStudentId(String(studentOptions[0].id));
+                    }}
+                  >
+                    Mode 1 Murid
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
 
           {effectiveDoc === 'piagam' && (
             <div className="space-y-3">
@@ -986,13 +1357,15 @@ function CetakInner() {
         </div>
       </div>
 
-      <GoogleDrivePdfPreviewModal
-        open={previewOpen}
-        bundle={pdfBundle}
-        onClose={() => setPreviewOpen(false)}
-        onDownload={handleDownloadPdf}
-        onPrint={handlePrintFromPreview}
-      />
+      {previewOpen && (
+        <GoogleDrivePdfPreviewModal
+          open={previewOpen}
+          bundle={pdfBundle}
+          onClose={() => setPreviewOpen(false)}
+          onDownload={handleDownloadPdf}
+          onPrint={handlePrintFromPreview}
+        />
+      )}
     </AppShell>
   );
 }

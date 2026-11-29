@@ -1,0 +1,27 @@
+{
+  "appName": "SEKOLAHKITA",
+  "version": "1.0.0",
+  "buildNumber": "20261129.100",
+  "releaseStatus": "Stable",
+  "releaseDate": "2026-11-29",
+  "summary": "Rilis stabil perdana SEKOLAHKITA dengan manajemen versi SemVer 2.0.0 terpusat, kop surat dinas Permendagri No. 1 Tahun 2023, serta pratinjau cetak rapor A4 berkinerja ringan.",
+  "downloadUrl": "",
+  "releaseNotesUrl": "",
+  "changes": {
+    "added": [
+      "Sistem manajemen versi SemVer 2.0.0 terpusat yang tersinkronisasi dengan package.json.",
+      "Halaman Informasi Aplikasi (/tentang) dan Riwayat Pembaruan (/changelog).",
+      "Preset kop surat resmi Permendagri No. 1 Tahun 2023 beserta unggah terpisah Logo Daerah dan Logo Sekolah."
+    ],
+    "changed": [
+      "Menu Cetak (/cetak) diperbarui agar memuat 1 murid aktif terlebih dahulu dengan navigasi cepat dan cache tab."
+    ],
+    "fixed": [
+      "Optimasi beban rendering awal dokumen cetak dan perbaikan format baris alamat kop surat."
+    ],
+    "removed": [],
+    "security": [
+      "Validasi magic-bytes dan isolasi direktori aset lokal sekolah."
+    ]
+  }
+}

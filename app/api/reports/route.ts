@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { and, asc, eq } from 'drizzle-orm';
+import { and, asc, eq, inArray } from 'drizzle-orm';
 import { ensureSeeded } from '@/lib/server/db/seed';
 import { getDb } from '@/lib/server/db';
 import {
@@ -33,7 +33,8 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const classIdParam = Number(searchParams.get('classId') || 0);
-  const studentIdParam = Number(searchParams.get('studentId') || 0);
+  const studentIdRaw = (searchParams.get('studentId') || '').trim();
+  const studentIdParam = Number(studentIdRaw || 0);
 
   const db = getDb();
   const [school] = await db.select().from(schools).limit(1);
@@ -79,7 +80,7 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  let roster = await db
+  const fullRoster = await db
     .select({
       id: students.id,
       nisn: students.nisn,
@@ -98,8 +99,18 @@ export async function GET(req: NextRequest) {
     .where(and(eq(classStudents.classId, cls.id), eq(classStudents.semesterId, activeSemester.id)))
     .orderBy(asc(students.fullName));
 
-  if (studentIdParam) {
-    roster = roster.filter((s) => s.id === studentIdParam);
+  const rosterStudents = fullRoster.map((s) => ({
+    id: s.id,
+    nisn: s.nisn,
+    nis: s.nis,
+    fullName: s.fullName,
+  }));
+
+  let roster = fullRoster;
+  if (studentIdRaw === 'first') {
+    roster = fullRoster.length > 0 ? [fullRoster[0]] : [];
+  } else if (studentIdParam > 0) {
+    roster = fullRoster.filter((s) => s.id === studentIdParam);
   }
 
   const classSubjects = await db
@@ -108,12 +119,21 @@ export async function GET(req: NextRequest) {
     .where(eq(subjects.gradeLevel, cls.gradeLevel))
     .orderBy(asc(subjects.sortOrder));
 
+  const subjectIds = classSubjects.map((s) => s.id);
+  const targetStudentIds = roster.map((s) => s.id);
+  const hasTargets = targetStudentIds.length > 0;
+
+  const cocuProjs = await db
+    .select()
+    .from(cocurricularProjects)
+    .where(eq(cocurricularProjects.classId, cls.id));
+  const cocuProjIds = cocuProjs.map((p) => p.id);
+
   const [
     tps,
     formRows,
     sumRows,
     attRows,
-    cocuProjs,
     cocuSc,
     eksList,
     eksSc,
@@ -121,47 +141,83 @@ export async function GET(req: NextRequest) {
     keasInds,
     keasSc,
   ] = await Promise.all([
-    db.select().from(learningObjectives),
-    db
-      .select()
-      .from(formativeAssessments)
-      .where(
-        and(
-          eq(formativeAssessments.classId, cls.id),
-          eq(formativeAssessments.semesterId, activeSemester.id)
-        )
-      ),
-    db
-      .select()
-      .from(summativeScores)
-      .where(
-        and(
-          eq(summativeScores.classId, cls.id),
-          eq(summativeScores.semesterId, activeSemester.id)
-        )
-      ),
-    db
-      .select()
-      .from(studentAttendance)
-      .where(
-        and(
-          eq(studentAttendance.classId, cls.id),
-          eq(studentAttendance.semesterId, activeSemester.id)
-        )
-      ),
-    db.select().from(cocurricularProjects).where(eq(cocurricularProjects.classId, cls.id)),
-    db.select().from(cocurricularScores),
+    subjectIds.length > 0
+      ? db
+          .select()
+          .from(learningObjectives)
+          .where(inArray(learningObjectives.subjectId, subjectIds))
+      : Promise.resolve([]),
+    hasTargets
+      ? db
+          .select()
+          .from(formativeAssessments)
+          .where(
+            and(
+              eq(formativeAssessments.classId, cls.id),
+              eq(formativeAssessments.semesterId, activeSemester.id),
+              inArray(formativeAssessments.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
+    hasTargets
+      ? db
+          .select()
+          .from(summativeScores)
+          .where(
+            and(
+              eq(summativeScores.classId, cls.id),
+              eq(summativeScores.semesterId, activeSemester.id),
+              inArray(summativeScores.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
+    hasTargets
+      ? db
+          .select()
+          .from(studentAttendance)
+          .where(
+            and(
+              eq(studentAttendance.classId, cls.id),
+              eq(studentAttendance.semesterId, activeSemester.id),
+              inArray(studentAttendance.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
+    hasTargets && cocuProjIds.length > 0
+      ? db
+          .select()
+          .from(cocurricularScores)
+          .where(
+            and(
+              inArray(cocurricularScores.projectId, cocuProjIds),
+              inArray(cocurricularScores.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
     db.select().from(extracurriculars),
-    db
-      .select()
-      .from(extracurricularScores)
-      .where(eq(extracurricularScores.semesterId, activeSemester.id)),
-    db
-      .select()
-      .from(homeroomNotes)
-      .where(
-        and(eq(homeroomNotes.classId, cls.id), eq(homeroomNotes.semesterId, activeSemester.id))
-      ),
+    hasTargets
+      ? db
+          .select()
+          .from(extracurricularScores)
+          .where(
+            and(
+              eq(extracurricularScores.semesterId, activeSemester.id),
+              inArray(extracurricularScores.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
+    hasTargets
+      ? db
+          .select()
+          .from(homeroomNotes)
+          .where(
+            and(
+              eq(homeroomNotes.classId, cls.id),
+              eq(homeroomNotes.semesterId, activeSemester.id),
+              inArray(homeroomNotes.studentId, targetStudentIds)
+            )
+          )
+      : Promise.resolve([]),
     school?.enableKeasramaan
       ? db
           .select()
@@ -169,11 +225,16 @@ export async function GET(req: NextRequest) {
           .where(eq(keasramaanIndicators.isActive, true))
           .orderBy(asc(keasramaanIndicators.category), asc(keasramaanIndicators.sortOrder))
       : Promise.resolve([]),
-    school?.enableKeasramaan
+    school?.enableKeasramaan && hasTargets
       ? db
           .select()
           .from(keasramaanScores)
-          .where(eq(keasramaanScores.semesterId, activeSemester.id))
+          .where(
+            and(
+              eq(keasramaanScores.semesterId, activeSemester.id),
+              inArray(keasramaanScores.studentId, targetStudentIds)
+            )
+          )
       : Promise.resolve([]),
   ]);
 
@@ -331,6 +392,7 @@ export async function GET(req: NextRequest) {
     availableDecisions,
     keasramaanEnabled: Boolean(school?.enableKeasramaan),
     keasramaanIndicators: keasInds,
+    rosterStudents,
     reports,
   });
 }

@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
+  ArrowUpCircle,
   Bell,
   BookOpen,
   Briefcase,
@@ -15,7 +16,9 @@ import {
   FileSpreadsheet,
   GraduationCap,
   HelpCircle,
+  History,
   Home,
+  Info,
   LogOut,
   Menu,
   Moon,
@@ -36,6 +39,7 @@ import { TutorialGuideModal } from '@/components/layout/TutorialGuideModal';
 import { AccessDeniedCard, TableSkeleton } from '@/components/ui/Primitives';
 import type { ModuleName } from '@/lib/auth/rbac-constants';
 import { cn } from '@/lib/utils';
+import { APP_VERSION_INFO } from '@/lib/version';
 
 interface NavChildItem {
   href: string;
@@ -242,6 +246,7 @@ export function AppShell({
     selectedClassId,
     setSelectedClassId,
     unreadCount,
+    updateIndicator,
     loadingContext,
     refreshContext,
     logout,
@@ -597,7 +602,7 @@ export function AppShell({
 
         <div className="p-3 border-t border-white/10 text-xs text-slate-300">
           {!collapsed ? (
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               <div className="min-w-0">
                 <p className="truncate font-medium text-white">{user?.fullName || 'Memuat...'}</p>
                 <p className="text-[11px] text-slate-400 truncate">
@@ -612,17 +617,73 @@ export function AppShell({
                 <LogOut className="w-3.5 h-3.5 shrink-0" />
                 <span>Keluar</span>
               </button>
+              <div className="pt-2 border-t border-white/10 space-y-1 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-slate-400 font-mono tabular-nums">
+                  <span>{APP_VERSION_INFO.shortLabel}</span>
+                  <span>
+                    {updateIndicator?.hasUpdate
+                      ? `Tersedia v${updateIndicator.latestVersion}`
+                      : APP_VERSION_INFO.releaseStatus}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 text-slate-300">
+                  <Link
+                    href="/tentang"
+                    className={cn(
+                      'inline-flex items-center gap-1 hover:text-white transition-colors whitespace-nowrap',
+                      pathname === '/tentang' && 'text-white font-semibold underline underline-offset-4'
+                    )}
+                  >
+                    <Info className="w-3 h-3 shrink-0" />
+                    <span>Tentang</span>
+                  </Link>
+                  <Link
+                    href="/changelog"
+                    className={cn(
+                      'inline-flex items-center gap-1 hover:text-white transition-colors whitespace-nowrap',
+                      pathname === '/changelog' && 'text-white font-semibold underline underline-offset-4'
+                    )}
+                  >
+                    <History className="w-3 h-3 shrink-0" />
+                    <span>Changelog</span>
+                  </Link>
+                </div>
+              </div>
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={logout}
-              title="Keluar"
-              aria-label="Keluar"
-              className="w-full flex items-center justify-center p-2 rounded hover:bg-white/10 text-white cursor-pointer"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+            <div className="space-y-1">
+              <Link
+                href="/tentang"
+                title={`Informasi Aplikasi (${APP_VERSION_INFO.shortLabel})`}
+                aria-label="Informasi Aplikasi"
+                className={cn(
+                  'w-full flex items-center justify-center p-2 rounded hover:bg-white/10 transition-colors',
+                  pathname === '/tentang' ? 'bg-white text-[#0F2942]' : 'text-slate-300 hover:text-white'
+                )}
+              >
+                <Info className="w-4 h-4" />
+              </Link>
+              <Link
+                href="/changelog"
+                title="Riwayat Pembaruan"
+                aria-label="Riwayat Pembaruan"
+                className={cn(
+                  'w-full flex items-center justify-center p-2 rounded hover:bg-white/10 transition-colors',
+                  pathname === '/changelog' ? 'bg-white text-[#0F2942]' : 'text-slate-300 hover:text-white'
+                )}
+              >
+                <History className="w-4 h-4" />
+              </Link>
+              <button
+                type="button"
+                onClick={logout}
+                title="Keluar"
+                aria-label="Keluar"
+                className="w-full flex items-center justify-center p-2 rounded hover:bg-white/10 text-white cursor-pointer"
+              >
+                <LogOut className="w-4 h-4" />
+              </button>
+            </div>
           )}
         </div>
       </aside>
@@ -652,6 +713,19 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            {updateIndicator?.hasUpdate && (
+              <Link
+                href="/pengaturan?tab=pembaruan"
+                title={`Pembaruan aplikasi v${updateIndicator.latestVersion} (${updateIndicator.bumpType}) tersedia`}
+                className="hidden md:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-medium text-[#1D4ED8] dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+              >
+                <ArrowUpCircle className="w-4 h-4 shrink-0" />
+                <span className="font-mono tabular-nums">
+                  Update v{updateIndicator.latestVersion}
+                </span>
+              </Link>
+            )}
+
             {activeYear && activeSemester && (
               <span className="hidden xl:inline text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
                 TA {activeYear.name} · {activeSemester.name}
@@ -766,6 +840,37 @@ export function AppShell({
             children
           )}
         </main>
+
+        {/* Quiet Application Footer */}
+        <footer className="border-t border-slate-200 dark:border-slate-800 px-4 lg:px-6 py-3 text-xs text-slate-500 dark:text-slate-400 no-print">
+          <div className="max-w-[1440px] w-full mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+              <span className="font-semibold text-slate-700 dark:text-slate-200">
+                {APP_VERSION_INFO.appName}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{APP_VERSION_INFO.shortLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>{APP_VERSION_INFO.releaseStatus}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">Build {APP_VERSION_INFO.buildNumber}</span>
+            </div>
+            <div className="flex items-center gap-4">
+              <Link
+                href="/tentang"
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline whitespace-nowrap"
+              >
+                Informasi Aplikasi
+              </Link>
+              <Link
+                href="/changelog"
+                className="hover:text-slate-900 dark:hover:text-slate-100 hover:underline whitespace-nowrap"
+              >
+                Riwayat Pembaruan
+              </Link>
+            </div>
+          </div>
+        </footer>
       </div>
 
       {/* Mobile Fixed Bottom Tab Bar */}
@@ -958,7 +1063,28 @@ export function AppShell({
               ))}
             </div>
 
-            <div className="p-3 border-t border-white/10 bg-[#0B1F33]">
+            <div className="p-3 border-t border-white/10 bg-[#0B1F33] space-y-2.5">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-300 px-1">
+                <span className="font-mono tabular-nums text-slate-400">
+                  {APP_VERSION_INFO.shortLabel} · {APP_VERSION_INFO.releaseStatus}
+                </span>
+                <div className="flex items-center gap-3">
+                  <Link
+                    href="/tentang"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="hover:text-white underline underline-offset-4"
+                  >
+                    Tentang
+                  </Link>
+                  <Link
+                    href="/changelog"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="hover:text-white underline underline-offset-4"
+                  >
+                    Changelog
+                  </Link>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={logout}

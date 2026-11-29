@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { getDb } from '@/lib/server/db';
 import { schools } from '@/lib/server/db/schema';
+import { readSchoolAssetFile } from '@/lib/server/services/school-assets';
 
 export interface CachedLogo {
   buffer: Buffer;
@@ -36,7 +37,21 @@ export async function getCachedSchoolLogo(): Promise<{ buffer: Buffer; contentTy
   let relativeLogo = '/images/school-crest.jpg';
   try {
     const db = getDb();
-    const [school] = await db.select({ logoUrl: schools.logoUrl }).from(schools).limit(1);
+    const [school] = await db
+      .select({ logoUrl: schools.logoUrl, schoolLogoPath: schools.schoolLogoPath })
+      .from(schools)
+      .limit(1);
+    if (school?.schoolLogoPath) {
+      const uploadedLogo = readSchoolAssetFile(school.schoolLogoPath);
+      if (uploadedLogo) {
+        globalCache.__sekolahkitaLogoCache = {
+          buffer: uploadedLogo.buffer,
+          contentType: uploadedLogo.contentType,
+          cachedAt: now,
+        };
+        return uploadedLogo;
+      }
+    }
     if (school?.logoUrl && school.logoUrl.startsWith('/images/')) {
       relativeLogo = school.logoUrl;
     }

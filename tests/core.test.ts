@@ -43,6 +43,13 @@ import {
   toRomanNumeral,
 } from '../lib/utils';
 import {
+  applyLetterheadPreset,
+  DEFAULT_LETTERHEAD_CONFIG,
+  parseLetterheadConfig,
+  resolveLetterheadLines,
+  stringifyLetterheadConfig,
+} from '../lib/letterhead';
+import {
   assessmentWeightSchema,
   cocurricularProjectSchema,
   dapodikConfigSchema,
@@ -103,6 +110,18 @@ import {
 import { resolveTutorialGuide } from '../lib/tutorial-guides';
 import { buildPdfFileName, computePageSlices } from '../lib/pdf-renderer';
 import {
+  APP_VERSION_INFO,
+  compareSemVer,
+  isValidSemVer,
+  parseSemVer,
+  RELEASE_STATUSES,
+  SEMVER_UPGRADE_RULES,
+} from '../lib/version';
+import {
+  CHANGELOG_CATEGORIES,
+  CHANGELOG_ENTRIES,
+} from '../lib/changelog';
+import {
   decryptApiKey,
   encryptApiKey,
   maskApiKey,
@@ -110,9 +129,28 @@ import {
   validateAiBaseUrl,
 } from '../lib/server/services/ai-keys';
 import { resolveEffectiveAiCredentialsForUser } from '../lib/server/services/ai-assistant';
+import {
+  classifySemVerBump,
+  isValidGithubRepoSlug,
+  normalizeGithubReleaseJson,
+  normalizeRemoteManifestJson,
+  sanitizeExternalLinkUrl,
+  validateSafeExternalHttpsUrl,
+} from '../lib/update-checker';
+import {
+  checkForUpdates,
+  executeSafeUpdateFlow,
+  isSystemUpdateAdmin,
+  listUpdateLogs,
+  rollbackUpdateBackup,
+  saveUpdateConfig,
+} from '../lib/server/services/update-service';
+import { resolveSafeBackupFile } from '../lib/server/services/backup-service';
 import { getDb, resetDbConnection } from '../lib/server/db';
 import {
   aiConfigs,
+  appUpdateConfigs,
+  appUpdateLogs,
   classes,
   classStudents,
   cocurricularProjects,
@@ -1489,3 +1527,366 @@ test('Konversi angka Romawi untuk peringkat piagam penghargaan', () => {
   assert.equal(toRomanNumeral(10), 'X');
   assert.equal(toRomanNumeral(0), '-');
 });
+
+test('Kop Surat standar Permendagri No. 1 Tahun 2023, mode kustom, dan aset dua logo', () => {
+  // 1. SD/SMP mengikuti Pemerintah Kabupaten/Kota
+  const sdLines = resolveLetterheadLines(
+    {
+      name: 'SD Negeri Tegalrejo I',
+      jenjang: 'Sekolah Dasar (SD)',
+      address: 'Jalan Bener Nomor 40, Tegalrejo',
+      district: 'Kecamatan Tegalrejo',
+      regency: 'Kota Yogyakarta',
+      province: 'Daerah Istimewa Yogyakarta',
+      postalCode: '55243',
+      phone: '(0274) 553482',
+      fax: '(0274) 553482',
+      website: 'https://sdntegalrejoi.sch.id/',
+      email: 'sdntg1@gmail.com',
+      npsn: '20403101',
+    },
+    DEFAULT_LETTERHEAD_CONFIG
+  );
+  assert.equal(sdLines.line1, 'PEMERINTAH KOTA YOGYAKARTA');
+  assert.equal(sdLines.schoolName, 'SD NEGERI TEGALREJO I');
+  assert.ok(sdLines.addressLine.includes('Jalan Bener Nomor 40, Tegalrejo'));
+  assert.equal(sdLines.addressLine.includes('Kec. Kecamatan'), false);
+  assert.equal(
+    sdLines.contactLine,
+    'Telepon (0274) 553482, Faksimile (0274) 553482, Laman sdntegalrejoi.sch.id, Pos-el sdntg1@gmail.com'
+  );
+
+  // 2. SMA/SMK/SLB mengikuti Pemerintah Provinsi
+  const smaLines = resolveLetterheadLines(
+    {
+      name: 'SMA Negeri 2 Mataram',
+      jenjang: 'Sekolah Menengah Atas (SMA)',
+      address: 'Jl. Panji Tilar Negara Nomor 25 Sekarbela',
+      district: 'Sekarbela',
+      regency: 'Kota Mataram',
+      province: 'Nusa Tenggara Barat',
+      postalCode: '83114',
+      phone: '(0370) 632079',
+      email: 'sman2mtr@gmail.com',
+    },
+    DEFAULT_LETTERHEAD_CONFIG
+  );
+  assert.equal(smaLines.line1, 'PEMERINTAH PROVINSI NUSA TENGGARA BARAT');
+  assert.equal(smaLines.schoolName, 'SMA NEGERI 2 MATARAM');
+  assert.equal(
+    smaLines.contactLine,
+    'Telepon (0370) 632079, Pos-el sman2mtr@gmail.com'
+  );
+
+  // 3. Preset & custom overrides roundtrip
+  const yayasanCfg = applyLetterheadPreset('yayasan_swasta', DEFAULT_LETTERHEAD_CONFIG);
+  assert.equal(yayasanCfg.borderStyle, 'double_classic');
+  assert.equal(yayasanCfg.fontStyle, 'serif');
+
+  const dinasCfg = applyLetterheadPreset('dinas_1_logo_kiri', DEFAULT_LETTERHEAD_CONFIG);
+  assert.equal(dinasCfg.showLeftLogo, true);
+  assert.equal(dinasCfg.showRightLogo, false);
+
+  const customCfg = parseLetterheadConfig(
+    stringifyLetterheadConfig({
+      ...DEFAULT_LETTERHEAD_CONFIG,
+      preset: 'kustom',
+      customLine1: 'YAYASAN PENDIDIKAN NUSANTARA',
+      customSubLine: 'DIVISI PENDIDIKAN DASAR',
+      customContact: 'Telp. (021) 555-0100',
+    })
+  );
+  const customLines = resolveLetterheadLines(
+    {
+      name: 'SD Nusantara',
+      address: 'Jl. Merdeka 1',
+      district: 'Gambir',
+      regency: 'Kota Jakarta Pusat',
+      province: 'DKI Jakarta',
+    },
+    customCfg
+  );
+  assert.equal(customLines.line1, 'YAYASAN PENDIDIKAN NUSANTARA');
+  assert.equal(customLines.subLine, 'DIVISI PENDIDIKAN DASAR');
+  assert.equal(customLines.contactLine, 'Telp. (021) 555-0100');
+
+  // 4. Penyimpanan aman regional_logo dan school_logo
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sekolahkita-logos-'));
+  const prevPath = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(tmpDir, 'logos.db');
+  resetDbConnection();
+
+  try {
+    const pngBytes = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    ]);
+    const regLogo = saveSchoolAssetFile('regional_logo', pngBytes);
+    assert.ok(regLogo.fileName.startsWith('regional_logo-'));
+    const schLogo = saveSchoolAssetFile('school_logo', pngBytes);
+    assert.ok(schLogo.fileName.startsWith('school_logo-'));
+    assert.equal(readSchoolAssetFile(regLogo.fileName)?.contentType, 'image/png');
+    assert.equal(readSchoolAssetFile(schLogo.fileName)?.contentType, 'image/png');
+    assert.equal(deleteSchoolAssetFile(regLogo.fileName), true);
+    assert.equal(deleteSchoolAssetFile(schLogo.fileName), true);
+  } finally {
+    resetDbConnection();
+    if (prevPath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Sistem manajemen versi SemVer 2.0.0 terpusat, sinkronisasi package.json, changelog, dan dokumentasi', () => {
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf-8')
+  ) as { version: string };
+
+  assert.equal(isValidSemVer(pkg.version), true);
+  assert.equal(APP_VERSION_INFO.version, pkg.version);
+  assert.equal(APP_VERSION_INFO.shortLabel, `v${pkg.version}`);
+  assert.equal(APP_VERSION_INFO.autoUpdateEnabled, false);
+  assert.ok(RELEASE_STATUSES.includes(APP_VERSION_INFO.releaseStatus));
+  assert.ok(APP_VERSION_INFO.buildNumber.length > 0);
+  assert.match(APP_VERSION_INFO.releaseDate, /^\d{4}-\d{2}-\d{2}$/);
+
+  assert.deepEqual(parseSemVer('1.0.0'), { major: 1, minor: 0, patch: 0, raw: '1.0.0' });
+  assert.equal(isValidSemVer('v1.0.0'), false);
+  assert.equal(isValidSemVer('1.0'), false);
+  assert.equal(isValidSemVer('01.0.0'), false);
+  assert.throws(() => parseSemVer('1.0'));
+  assert.equal(compareSemVer('1.0.0', '0.9.0') > 0, true);
+  assert.equal(compareSemVer('1.0.0', '1.0.0'), 0);
+  assert.equal(compareSemVer('0.5.0', '0.9.0') < 0, true);
+
+  assert.equal(SEMVER_UPGRADE_RULES.length, 3);
+
+  // Pastikan changelog terbaru sinkron dengan versi aktif & terurut menurun
+  assert.ok(CHANGELOG_ENTRIES.length >= 4);
+  assert.equal(CHANGELOG_ENTRIES[0].version, APP_VERSION_INFO.version);
+  assert.equal(CHANGELOG_ENTRIES[0].releaseStatus, APP_VERSION_INFO.releaseStatus);
+  for (let i = 0; i < CHANGELOG_ENTRIES.length; i += 1) {
+    const entry = CHANGELOG_ENTRIES[i];
+    assert.equal(isValidSemVer(entry.version), true);
+    assert.ok(RELEASE_STATUSES.includes(entry.releaseStatus));
+    for (const cat of CHANGELOG_CATEGORIES) {
+      assert.ok(Array.isArray(entry.changes[cat]));
+    }
+    if (i > 0) {
+      assert.equal(
+        compareSemVer(CHANGELOG_ENTRIES[i - 1].version, entry.version) > 0,
+        true,
+        `Urutan changelog harus menurun: ${CHANGELOG_ENTRIES[i - 1].version} > ${entry.version}`
+      );
+    }
+  }
+
+  // Dokumentasi CHANGELOG.md dan VERSIONING.md wajib tersedia dan sinkron
+  const changelogMd = fs.readFileSync(path.join(process.cwd(), 'CHANGELOG.md'), 'utf-8');
+  const versioningMd = fs.readFileSync(path.join(process.cwd(), 'VERSIONING.md'), 'utf-8');
+  assert.ok(changelogMd.includes(`[${APP_VERSION_INFO.version}]`));
+  assert.ok(changelogMd.includes('### Added'));
+  assert.ok(changelogMd.includes('### Changed'));
+  assert.ok(changelogMd.includes('### Fixed'));
+  assert.ok(changelogMd.includes('### Removed'));
+  assert.ok(changelogMd.includes('### Security'));
+  assert.ok(versioningMd.includes('MAJOR.MINOR.PATCH'));
+  assert.ok(versioningMd.includes('Semantic Versioning (SemVer) 2.0.0'));
+
+  assert.equal(resolveTutorialGuide('/tentang').menuLabel, 'Informasi Aplikasi');
+  assert.equal(resolveTutorialGuide('/changelog').menuLabel, 'Riwayat Pembaruan');
+});
+
+test('Update Checker: validasi SSRF, GitHub Releases, SemVer bump, fallback lokal, dan alur update aman SQLite', async () => {
+  // 1. Validasi URL HTTPS eksternal anti-SSRF
+  assert.deepEqual(validateSafeExternalHttpsUrl('https://rilis.sekolah.sch.id/update.json'), {
+    valid: true,
+    url: 'https://rilis.sekolah.sch.id/update.json',
+  });
+  assert.equal(validateSafeExternalHttpsUrl('http://rilis.sekolah.sch.id/update.json').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://localhost:3000/update.json').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://127.0.0.1/update.json').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://169.254.169.254/latest').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://192.168.1.10/update.json').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://[::ffff:127.0.0.1]/update.json').valid, false);
+  assert.equal(validateSafeExternalHttpsUrl('https://user:pass@rilis.sekolah.sch.id/u.json').valid, false);
+
+  // 2. Validasi slug GitHub & sanitasi tautan eksternal
+  assert.equal(isValidGithubRepoSlug('sekolahkita/raport-kurikulum-merdeka'), true);
+  assert.equal(isValidGithubRepoSlug('../evil/repo'), false);
+  assert.equal(isValidGithubRepoSlug('https://github.com/a/b'), false);
+  assert.equal(sanitizeExternalLinkUrl('javascript:alert(1)'), '');
+  assert.equal(
+    sanitizeExternalLinkUrl('https://github.com/sekolahkita/app/releases/tag/v1.1.0'),
+    'https://github.com/sekolahkita/app/releases/tag/v1.1.0'
+  );
+
+  // 3. Klasifikasi kenaikan SemVer & normalisasi manifest/GitHub
+  assert.equal(classifySemVerBump('1.0.0', '1.0.1'), 'PATCH');
+  assert.equal(classifySemVerBump('1.0.0', '1.2.0'), 'MINOR');
+  assert.equal(classifySemVerBump('1.0.0', '2.0.0'), 'MAJOR');
+  assert.equal(classifySemVerBump('1.0.0', '1.0.0'), 'NONE');
+  assert.equal(classifySemVerBump('1.0.0', '0.9.0'), 'NONE');
+
+  const normManifest = normalizeRemoteManifestJson({
+    version: 'v1.2.0',
+    buildNumber: '20261201.101',
+    releaseStatus: 'Stable',
+    releaseDate: '2026-12-01',
+    summary: 'Penambahan fitur cetak transkrip.',
+    downloadUrl: 'https://rilis.sekolah.sch.id/v1.2.0.zip',
+    releaseNotesUrl: 'javascript:alert(1)',
+    changes: { added: ['Ekspor transkrip PDF'] },
+  });
+  assert.ok(normManifest);
+  assert.equal(normManifest.version, '1.2.0');
+  assert.equal(normManifest.releaseNotesUrl, '');
+  assert.deepEqual(normManifest.changes.added, ['Ekspor transkrip PDF']);
+
+  const normGh = normalizeGithubReleaseJson({
+    tag_name: 'v1.0.3',
+    name: 'Rilis Perbaikan v1.0.3',
+    published_at: '2026-12-05T10:00:00Z',
+    prerelease: false,
+    html_url: 'https://github.com/sekolahkita/app/releases/tag/v1.0.3',
+    assets: [{ browser_download_url: 'https://github.com/sekolahkita/app/releases/download/v1.0.3/app.zip' }],
+    body: '- Perbaikan tampilan cetak rapor\n- Optimalisasi impor siswa',
+  });
+  assert.ok(normGh);
+  assert.equal(normGh.version, '1.0.3');
+  assert.equal(normGh.releaseStatus, 'Stable');
+  assert.equal(normGh.changes.changed?.length, 2);
+
+  // 4. Pembatasan Admin-only
+  assert.equal(isSystemUpdateAdmin({ roleCode: 'SUPER_ADMIN' }), true);
+  assert.equal(isSystemUpdateAdmin({ roleCode: 'ADMIN_SEKOLAH' }), true);
+  assert.equal(isSystemUpdateAdmin({ roleCode: 'GURU' }), false);
+  assert.equal(isSystemUpdateAdmin({ roleCode: 'OPERATOR_SEKOLAH' }), false);
+
+  // 5. Persistensi SQLite, cek remote + fallback lokal, alur update aman (auto backup) & rollback
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sekolahkita-updates-'));
+  const prevPath = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(tmpDir, 'updates.db');
+  resetDbConnection();
+  resetSeedFlag();
+
+  const createdBackupFiles: string[] = [];
+
+  try {
+    await ensureSeeded();
+    const db = getDb();
+    const [adminUser] = await db.select().from(users).limit(1);
+    assert.ok(adminUser);
+
+    const adminActor: AuthenticatedUser = {
+      id: adminUser.id,
+      username: adminUser.username,
+      fullName: adminUser.fullName,
+      email: adminUser.email,
+      roleId: adminUser.roleId,
+      roleCode: 'SUPER_ADMIN',
+      roleName: 'Super Administrator',
+      isSystemRole: true,
+      teacherId: null,
+      isActive: true,
+      scopeMode: 'ALL',
+      hasFullScope: true,
+      permissions: ['backup:read', 'backup:create', 'backup:approve'],
+      assignedClassIds: [],
+      assignedSubjectIds: [],
+      homeroomClassIds: [],
+    };
+
+    // Simpan konfigurasi URL manifest valid
+    const badSave = await saveUpdateConfig({
+      sourceMode: 'manifest_url',
+      manifestUrl: 'http://127.0.0.1/bad.json',
+      checkInterval: 'daily',
+    });
+    assert.equal(badSave.ok, false);
+
+    const goodSave = await saveUpdateConfig({
+      sourceMode: 'manifest_url',
+      manifestUrl: 'https://rilis.sekolah.sch.id/update-manifest.json',
+      checkInterval: 'daily',
+    });
+    assert.equal(goodSave.ok, true);
+
+    // Simulasikan manifest remote mengembalikan versi lebih baru 1.2.0
+    const mockSuccessFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          version: '1.2.0',
+          buildNumber: '20261215.200',
+          releaseStatus: 'Stable',
+          releaseDate: '2026-12-15',
+          summary: 'Rilis minor fitur baru.',
+          downloadUrl: 'https://rilis.sekolah.sch.id/v1.2.0.zip',
+          changes: { added: ['Fitur cetak transkrip baru'] },
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+
+    const remoteSummary = await checkForUpdates({ fetchImpl: mockSuccessFetch });
+    assert.equal(remoteSummary.hasUpdate, true);
+    assert.equal(remoteSummary.latestVersion, '1.2.0');
+    assert.equal(remoteSummary.bumpType, 'MINOR');
+    assert.equal(remoteSummary.usedFallback, false);
+    assert.equal(remoteSummary.status, 'update_available');
+
+    // Simulasikan kegagalan jaringan -> otomatis fallback ke manifest lokal
+    const mockFailFetch: typeof fetch = async () => {
+      throw new Error('Network unreachable');
+    };
+    const fallbackSummary = await checkForUpdates({ fetchImpl: mockFailFetch });
+    assert.equal(fallbackSummary.usedFallback, true);
+    assert.equal(fallbackSummary.hasUpdate, false);
+    assert.equal(fallbackSummary.latestVersion, APP_VERSION_INFO.version);
+    assert.ok(fallbackSummary.fallbackReason.includes('fallback manifest lokal'));
+
+    // Jalankan Alur Update Aman (otomatis membuat snapshot SQLite + checksum SHA-256)
+    const safeRes = await executeSafeUpdateFlow({
+      user: adminActor,
+      targetVersion: '1.2.0',
+      notes: 'Uji alur update aman',
+    });
+    createdBackupFiles.push(safeRes.backup.fileName);
+    assert.equal(safeRes.ok, true);
+    assert.equal(safeRes.preflight.sqliteBackupVerified, true);
+    assert.equal(safeRes.preflight.needsPackageRollout, true);
+    assert.equal(safeRes.log.toVersion, '1.2.0');
+    assert.ok(safeRes.backup.checksum.length === 64);
+
+    const logsBeforeRollback = await listUpdateLogs();
+    assert.equal(logsBeforeRollback.length, 1);
+
+    // Uji Rollback ke snapshot pra-update
+    const rollbackRes = await rollbackUpdateBackup({
+      user: adminActor,
+      fileName: safeRes.backup.fileName,
+      logId: safeRes.log.id,
+    });
+    assert.equal(rollbackRes.ok, true);
+
+    const freshDb = getDb();
+    const cfgRows = await freshDb.select().from(appUpdateConfigs);
+    const logRows = await freshDb.select().from(appUpdateLogs);
+    assert.equal(cfgRows.length, 1);
+    assert.equal(logRows.length, 1);
+    assert.equal(logRows[0].status, 'Dipulihkan');
+  } finally {
+    for (const fileName of createdBackupFiles) {
+      const fullBackupPath = resolveSafeBackupFile(fileName);
+      if (fullBackupPath && fs.existsSync(fullBackupPath)) {
+        fs.unlinkSync(fullBackupPath);
+      }
+    }
+    resetDbConnection();
+    resetSeedFlag();
+    if (prevPath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+

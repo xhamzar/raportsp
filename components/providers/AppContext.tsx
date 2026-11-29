@@ -37,13 +37,17 @@ export interface SchoolInfo {
   province: string;
   postalCode: string;
   phone: string;
+  fax?: string;
   email: string;
   website: string;
   principalName: string;
   principalNip: string;
   logoUrl: string;
+  regionalLogoPath?: string | null;
+  schoolLogoPath?: string | null;
   principalSignaturePath?: string | null;
   schoolStampPath?: string | null;
+  letterheadConfigJson?: string | null;
   showPrincipalSignature?: boolean;
   showSchoolStamp?: boolean;
   showLetterhead?: boolean;
@@ -68,6 +72,14 @@ export interface ToastItem {
   message: string;
 }
 
+export interface UpdateIndicatorInfo {
+  hasUpdate: boolean;
+  currentVersion: string;
+  latestVersion: string;
+  bumpType: string;
+  lastCheckedAt: string | null;
+}
+
 interface AppContextValue {
   user: UserInfo | null;
   school: SchoolInfo | null;
@@ -78,6 +90,7 @@ interface AppContextValue {
   setSelectedClassId: (id: number) => void;
   selectedClass: ClassOption | null;
   unreadCount: number;
+  updateIndicator: UpdateIndicatorInfo | null;
   loadingContext: boolean;
   refreshContext: () => Promise<void>;
   logout: () => Promise<void>;
@@ -107,6 +120,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [classes, setClasses] = useState<ClassOption[]>([]);
   const [selectedClassId, setSelectedClassIdState] = useState<number>(0);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [updateIndicator, setUpdateIndicator] = useState<UpdateIndicatorInfo | null>(null);
   const [loadingContext, setLoadingContext] = useState(true);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [isDark, setIsDark] = useState(false);
@@ -160,6 +174,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setActiveSemester(data.activeSemester);
       setClasses(data.classes || []);
       setUnreadCount(data.unreadNotificationCount || 0);
+      setUpdateIndicator(data.updateIndicator || null);
 
       setSelectedClassIdState((prev) => {
         if (prev && (data.classes || []).some((c: ClassOption) => c.id === prev)) {
@@ -227,6 +242,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSelectedClassId,
         selectedClass,
         unreadCount,
+        updateIndicator,
         loadingContext,
         refreshContext,
         logout,

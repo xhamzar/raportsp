@@ -23,6 +23,7 @@ interface SchoolData {
     province: string;
     postalCode: string;
     phone: string;
+    fax: string;
     email: string;
     website: string;
     principalName: string;
@@ -289,6 +290,11 @@ function SekolahInner() {
                   label="Telepon Sekolah"
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                />
+                <Input
+                  label="Faksimile (Opsional)"
+                  value={form.fax || ''}
+                  onChange={(e) => setForm({ ...form, fax: e.target.value })}
                 />
                 <Input
                   label="Email Sekolah"

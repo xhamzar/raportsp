@@ -12,10 +12,45 @@ import {
   saveSchoolAssetFile,
   type SchoolAssetType,
 } from '@/lib/server/services/school-assets';
+import { invalidateSchoolLogoCache } from '@/lib/server/services/school-logo-cache';
+import {
+  letterheadConfigSchema,
+  parseLetterheadConfig,
+  stringifyLetterheadConfig,
+} from '@/lib/letterhead';
 
 function parseAssetType(raw: string | null): SchoolAssetType | null {
-  if (raw === 'signature' || raw === 'stamp') return raw;
+  if (
+    raw === 'signature' ||
+    raw === 'stamp' ||
+    raw === 'regional_logo' ||
+    raw === 'school_logo'
+  ) {
+    return raw;
+  }
   return null;
+}
+
+function getAssetPathByType(
+  school: {
+    principalSignaturePath?: string | null;
+    schoolStampPath?: string | null;
+    regionalLogoPath?: string | null;
+    schoolLogoPath?: string | null;
+  } | undefined,
+  assetType: SchoolAssetType
+): string | null | undefined {
+  if (!school) return null;
+  switch (assetType) {
+    case 'signature':
+      return school.principalSignaturePath;
+    case 'stamp':
+      return school.schoolStampPath;
+    case 'regional_logo':
+      return school.regionalLogoPath;
+    case 'school_logo':
+      return school.schoolLogoPath;
+  }
 }
 
 export async function GET(req: NextRequest) {
@@ -34,12 +69,13 @@ export async function GET(req: NextRequest) {
     .select({
       principalSignaturePath: schools.principalSignaturePath,
       schoolStampPath: schools.schoolStampPath,
+      regionalLogoPath: schools.regionalLogoPath,
+      schoolLogoPath: schools.schoolLogoPath,
     })
     .from(schools)
     .limit(1);
 
-  const fileName =
-    assetType === 'signature' ? school?.principalSignaturePath : school?.schoolStampPath;
+  const fileName = getAssetPathByType(school, assetType);
   const file = readSchoolAssetFile(fileName);
   if (!file) {
     return NextResponse.json({ error: 'Berkas belum diunggah.' }, { status: 404 });
@@ -67,7 +103,7 @@ export async function POST(req: NextRequest) {
   );
   if (!assetType) {
     return NextResponse.json(
-      { error: 'Pilih jenis aset (signature atau stamp).' },
+      { error: 'Pilih jenis aset (signature, stamp, regional_logo, atau school_logo).' },
       { status: 400 }
     );
   }
@@ -93,8 +129,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Data sekolah tidak ditemukan.' }, { status: 404 });
   }
 
-  const previousPath =
-    assetType === 'signature' ? school.principalSignaturePath : school.schoolStampPath;
+  const previousPath = getAssetPathByType(school, assetType);
   const buffer = Buffer.from(await uploaded.arrayBuffer());
 
   let saved: { fileName: string; contentType: string };
@@ -108,23 +143,51 @@ export async function POST(req: NextRequest) {
   }
 
   const now = new Date().toISOString();
-  const updatePayload =
-    assetType === 'signature'
-      ? { principalSignaturePath: saved.fileName, showPrincipalSignature: true, updatedAt: now }
-      : { schoolStampPath: saved.fileName, showSchoolStamp: true, updatedAt: now };
+  const updatePayload: Partial<typeof schools.$inferInsert> = { updatedAt: now };
+  if (assetType === 'signature') {
+    updatePayload.principalSignaturePath = saved.fileName;
+    updatePayload.showPrincipalSignature = true;
+  } else if (assetType === 'stamp') {
+    updatePayload.schoolStampPath = saved.fileName;
+    updatePayload.showSchoolStamp = true;
+  } else if (assetType === 'regional_logo') {
+    updatePayload.regionalLogoPath = saved.fileName;
+  } else if (assetType === 'school_logo') {
+    updatePayload.schoolLogoPath = saved.fileName;
+  }
 
   await db.update(schools).set(updatePayload).where(eq(schools.id, school.id));
+
+  if (assetType === 'school_logo') {
+    invalidateSchoolLogoCache();
+  }
+
+  const auditMap: Record<SchoolAssetType, { action: string; details: string }> = {
+    signature: {
+      action: 'UPLOAD_PRINCIPAL_SIGNATURE',
+      details: 'Mengunggah tanda tangan Kepala Sekolah untuk dokumen cetak.',
+    },
+    stamp: {
+      action: 'UPLOAD_SCHOOL_STAMP',
+      details: 'Mengunggah stempel resmi sekolah untuk dokumen cetak.',
+    },
+    regional_logo: {
+      action: 'UPLOAD_REGIONAL_LOGO',
+      details: 'Mengunggah lambang daerah (kiri) untuk kop surat resmi.',
+    },
+    school_logo: {
+      action: 'UPLOAD_SCHOOL_LOGO',
+      details: 'Mengunggah logo sekolah (kanan) untuk kop surat dan dokumen resmi.',
+    },
+  };
 
   await logAudit({
     userId: auth.user.id,
     actorName: auth.user.fullName,
-    action: assetType === 'signature' ? 'UPLOAD_PRINCIPAL_SIGNATURE' : 'UPLOAD_SCHOOL_STAMP',
+    action: auditMap[assetType].action,
     entityType: 'school',
     entityId: school.id,
-    details:
-      assetType === 'signature'
-        ? 'Mengunggah tanda tangan Kepala Sekolah untuk dokumen cetak.'
-        : 'Mengunggah stempel resmi sekolah untuk dokumen cetak.',
+    details: auditMap[assetType].details,
   });
 
   return NextResponse.json({
@@ -139,6 +202,7 @@ const toggleSchema = z.object({
   showPrincipalSignature: z.boolean().optional(),
   showSchoolStamp: z.boolean().optional(),
   showLetterhead: z.boolean().optional(),
+  letterheadConfig: letterheadConfigSchema.optional(),
 });
 
 export async function PATCH(req: NextRequest) {
@@ -161,6 +225,9 @@ export async function PATCH(req: NextRequest) {
   const nextShowSig = parsed.data.showPrincipalSignature ?? school.showPrincipalSignature;
   const nextShowStamp = parsed.data.showSchoolStamp ?? school.showSchoolStamp;
   const nextShowLetterhead = parsed.data.showLetterhead ?? school.showLetterhead;
+  const nextLetterheadConfig = parsed.data.letterheadConfig
+    ? stringifyLetterheadConfig(parsed.data.letterheadConfig)
+    : school.letterheadConfigJson || '';
 
   await db
     .update(schools)
@@ -168,6 +235,7 @@ export async function PATCH(req: NextRequest) {
       showPrincipalSignature: nextShowSig,
       showSchoolStamp: nextShowStamp,
       showLetterhead: nextShowLetterhead,
+      letterheadConfigJson: nextLetterheadConfig,
       updatedAt: new Date().toISOString(),
     })
     .where(eq(schools.id, school.id));
@@ -175,10 +243,14 @@ export async function PATCH(req: NextRequest) {
   await logAudit({
     userId: auth.user.id,
     actorName: auth.user.fullName,
-    action: 'TOGGLE_PRINT_SIGNATURE_STAMP',
+    action: parsed.data.letterheadConfig
+      ? 'UPDATE_LETTERHEAD_CONFIG'
+      : 'TOGGLE_PRINT_SIGNATURE_STAMP',
     entityType: 'school',
     entityId: school.id,
-    details: `Mengatur tampilan cetak: Kop Surat (${nextShowLetterhead ? 'On' : 'Off'}), Tanda Tangan (${nextShowSig ? 'On' : 'Off'}), Stempel (${nextShowStamp ? 'On' : 'Off'}).`,
+    details: parsed.data.letterheadConfig
+      ? `Memperbarui desain kop surat resmi (preset: ${parsed.data.letterheadConfig.preset}).`
+      : `Mengatur tampilan cetak: Kop Surat (${nextShowLetterhead ? 'On' : 'Off'}), Tanda Tangan (${nextShowSig ? 'On' : 'Off'}), Stempel (${nextShowStamp ? 'On' : 'Off'}).`,
   });
 
   return NextResponse.json({
@@ -186,6 +258,8 @@ export async function PATCH(req: NextRequest) {
     showPrincipalSignature: nextShowSig,
     showSchoolStamp: nextShowStamp,
     showLetterhead: nextShowLetterhead,
+    letterheadConfig: parseLetterheadConfig(nextLetterheadConfig),
+    letterheadConfigJson: nextLetterheadConfig,
   });
 }
 
@@ -206,30 +280,48 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Data sekolah tidak ditemukan.' }, { status: 404 });
   }
 
-  const currentPath =
-    assetType === 'signature' ? school.principalSignaturePath : school.schoolStampPath;
+  const currentPath = getAssetPathByType(school, assetType);
   deleteSchoolAssetFile(currentPath);
 
   const now = new Date().toISOString();
-  await db
-    .update(schools)
-    .set(
-      assetType === 'signature'
-        ? { principalSignaturePath: '', updatedAt: now }
-        : { schoolStampPath: '', updatedAt: now }
-    )
-    .where(eq(schools.id, school.id));
+  const clearPayload: Partial<typeof schools.$inferInsert> = { updatedAt: now };
+  if (assetType === 'signature') clearPayload.principalSignaturePath = '';
+  else if (assetType === 'stamp') clearPayload.schoolStampPath = '';
+  else if (assetType === 'regional_logo') clearPayload.regionalLogoPath = '';
+  else if (assetType === 'school_logo') clearPayload.schoolLogoPath = '';
+
+  await db.update(schools).set(clearPayload).where(eq(schools.id, school.id));
+
+  if (assetType === 'school_logo') {
+    invalidateSchoolLogoCache();
+  }
+
+  const deleteAuditMap: Record<SchoolAssetType, { action: string; details: string }> = {
+    signature: {
+      action: 'DELETE_PRINCIPAL_SIGNATURE',
+      details: 'Menghapus gambar tanda tangan Kepala Sekolah.',
+    },
+    stamp: {
+      action: 'DELETE_SCHOOL_STAMP',
+      details: 'Menghapus gambar stempel sekolah.',
+    },
+    regional_logo: {
+      action: 'DELETE_REGIONAL_LOGO',
+      details: 'Menghapus gambar lambang daerah.',
+    },
+    school_logo: {
+      action: 'DELETE_SCHOOL_LOGO',
+      details: 'Menghapus logo sekolah unggahan dan kembali ke logo bawaan.',
+    },
+  };
 
   await logAudit({
     userId: auth.user.id,
     actorName: auth.user.fullName,
-    action: assetType === 'signature' ? 'DELETE_PRINCIPAL_SIGNATURE' : 'DELETE_SCHOOL_STAMP',
+    action: deleteAuditMap[assetType].action,
     entityType: 'school',
     entityId: school.id,
-    details:
-      assetType === 'signature'
-        ? 'Menghapus gambar tanda tangan Kepala Sekolah.'
-        : 'Menghapus gambar stempel sekolah.',
+    details: deleteAuditMap[assetType].details,
   });
 
   return NextResponse.json({ ok: true, type: assetType });

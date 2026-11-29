@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Building2,
   Copy,
   DatabaseBackup,
   Download,
@@ -45,11 +44,14 @@ import {
   type ScopeMode,
 } from '@/lib/auth/rbac-constants';
 import { formatIndoDateTime } from '@/lib/utils';
+import { parseLetterheadConfig, type LetterheadConfig } from '@/lib/letterhead';
+import { LetterheadDesigner } from '@/components/print/LetterheadDesigner';
 import {
   AiKeyConfigCard,
   type AiConfigPayload,
   type AiKeyConfigSummary,
 } from '@/components/settings/AiKeyConfigCard';
+import { UpdateCheckerPanel } from '@/components/settings/UpdateCheckerPanel';
 
 interface UserRow {
   id: number;
@@ -108,7 +110,7 @@ interface BackupRow {
   createdAt: string;
 }
 
-type SettingsTab = 'akun' | 'kunci-api' | 'dokumen' | 'pengguna' | 'peran' | 'backup';
+type SettingsTab = 'akun' | 'kunci-api' | 'dokumen' | 'pengguna' | 'peran' | 'backup' | 'pembaruan';
 
 const EMPTY_AI_KEY_SUMMARY: AiKeyConfigSummary = {
   hasApiKey: false,
@@ -124,6 +126,8 @@ export default function PengaturanPage() {
   const [loading, setLoading] = useState(false);
   const [aiConfig, setAiConfig] = useState<AiConfigPayload | null>(null);
 
+  const isUpdateAdmin =
+    user?.roleCode === 'SUPER_ADMIN' || user?.roleCode === 'ADMIN_SEKOLAH';
   const canReadSchool = can('sekolah', 'read');
   const canUpdateSchool = can('sekolah', 'update');
   const canReadUsers = can('pengguna', 'read');
@@ -135,11 +139,20 @@ export default function PengaturanPage() {
   const canExportBackup = can('backup', 'export');
   const canApproveBackup = can('backup', 'approve');
 
-  // Signature & Stamp state
+  // Signature, Stamp & Letterhead Logos state
   const sigInputRef = useRef<HTMLInputElement | null>(null);
   const stampInputRef = useRef<HTMLInputElement | null>(null);
-  const [assetBusy, setAssetBusy] = useState<'signature' | 'stamp' | 'toggle' | null>(null);
+  const [assetBusy, setAssetBusy] = useState<
+    'signature' | 'stamp' | 'regional_logo' | 'school_logo' | 'toggle' | null
+  >(null);
   const [assetVersion, setAssetVersion] = useState<number>(() => Date.now());
+  const [letterheadDraft, setLetterheadDraft] = useState<LetterheadConfig | null>(null);
+  const [savingLetterhead, setSavingLetterhead] = useState(false);
+
+  const effectiveLetterheadConfig = useMemo(
+    () => letterheadDraft ?? parseLetterheadConfig(school?.letterheadConfigJson),
+    [letterheadDraft, school]
+  );
 
   // Password Change
   const [pwdForm, setPwdForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
@@ -213,7 +226,8 @@ export default function PengaturanPage() {
       t === 'peran' ||
       t === 'backup' ||
       t === 'akun' ||
-      t === 'kunci-api'
+      t === 'kunci-api' ||
+      t === 'pembaruan'
     ) {
       Promise.resolve().then(() => setTab(t));
     }
@@ -224,8 +238,9 @@ export default function PengaturanPage() {
     if (tab === 'dokumen' && !canReadSchool && !canUpdateSchool) return 'akun';
     if ((tab === 'pengguna' || tab === 'peran') && !canReadUsers) return 'akun';
     if (tab === 'backup' && !canReadBackup) return 'akun';
+    if (tab === 'pembaruan' && !isUpdateAdmin) return 'akun';
     return tab;
-  }, [tab, canReadSchool, canUpdateSchool, canReadUsers, canReadBackup]);
+  }, [tab, canReadSchool, canUpdateSchool, canReadUsers, canReadBackup, isUpdateAdmin]);
 
   const applyRoleDraft = useCallback((role: RoleDetailRow | null | undefined) => {
     if (!role) return;
@@ -874,7 +889,10 @@ export default function PengaturanPage() {
     );
   };
 
-  const handleUploadSchoolAsset = async (type: 'signature' | 'stamp', file: File | null) => {
+  const handleUploadSchoolAsset = async (
+    type: 'signature' | 'stamp' | 'regional_logo' | 'school_logo',
+    file: File | null
+  ) => {
     if (!file) return;
     setAssetBusy(type);
     try {
@@ -893,18 +911,23 @@ export default function PengaturanPage() {
       }
       setAssetVersion(Date.now());
       await refreshContext();
-      notify(
-        'success',
+      const successMessage =
         type === 'signature'
           ? 'Tanda tangan Kepala Sekolah berhasil diperbarui.'
-          : 'Stempel sekolah berhasil diperbarui.'
-      );
+          : type === 'stamp'
+            ? 'Stempel sekolah berhasil diperbarui.'
+            : type === 'regional_logo'
+              ? 'Lambang Daerah (kiri) berhasil diperbarui.'
+              : 'Logo Sekolah (kanan) berhasil diperbarui.';
+      notify('success', successMessage);
     } finally {
       setAssetBusy(null);
     }
   };
 
-  const handleDeleteSchoolAsset = async (type: 'signature' | 'stamp') => {
+  const handleDeleteSchoolAsset = async (
+    type: 'signature' | 'stamp' | 'regional_logo' | 'school_logo'
+  ) => {
     setAssetBusy(type);
     try {
       const res = await fetch(`/api/school/assets?type=${type}`, {
@@ -918,14 +941,38 @@ export default function PengaturanPage() {
       }
       setAssetVersion(Date.now());
       await refreshContext();
-      notify(
-        'info',
+      const deleteMessage =
         type === 'signature'
           ? 'Tanda tangan Kepala Sekolah dihapus.'
-          : 'Stempel sekolah dihapus.'
-      );
+          : type === 'stamp'
+            ? 'Stempel sekolah dihapus.'
+            : type === 'regional_logo'
+              ? 'Lambang Daerah dihapus.'
+              : 'Logo sekolah dikembalikan ke logo bawaan.';
+      notify('info', deleteMessage);
     } finally {
       setAssetBusy(null);
+    }
+  };
+
+  const handleSaveLetterheadConfig = async (configToSave: LetterheadConfig) => {
+    setSavingLetterhead(true);
+    try {
+      const res = await fetch('/api/school/assets', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+        body: JSON.stringify({ letterheadConfig: configToSave }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify('error', json.error || 'Gagal menyimpan pengaturan kop surat.');
+        return;
+      }
+      setLetterheadDraft(null);
+      await refreshContext();
+      notify('success', 'Desain dan teks kop surat resmi berhasil disimpan.');
+    } finally {
+      setSavingLetterhead(false);
     }
   };
 
@@ -974,6 +1021,7 @@ export default function PengaturanPage() {
         ]
       : []),
     ...(canReadBackup ? [{ id: 'backup' as const, label: 'Cadangan' }] : []),
+    ...(isUpdateAdmin ? [{ id: 'pembaruan' as const, label: 'Pembaruan' }] : []),
   ];
 
   const userScopeLabel = user?.hasFullScope
@@ -1126,55 +1174,26 @@ export default function PengaturanPage() {
           </div>
         ) : activeTab === 'dokumen' ? (
           <div className="space-y-5">
-            {/* Kop Surat Sekolah */}
-            <div className="bg-white dark:bg-[#111C2E] border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                    <Building2 className="w-4 h-4 text-[#0F2942] dark:text-blue-400" />
-                    Kop Surat Sekolah
-                  </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-3xl leading-relaxed">
-                    Ditampilkan otomatis pada dokumen cetak resmi ber-kop (Biodata, Piagam, Buku Tamu, dan Laporan TPP). Matikan saklar ini bila Anda mencetak di atas kertas kop surat fisik sekolah.
-                  </p>
-                </div>
-                <ToggleSwitch
-                  checked={school?.showLetterhead ?? true}
-                  disabled={!canUpdateSchool || assetBusy === 'toggle'}
-                  onChange={(next) => handleToggleSchoolAsset('showLetterhead', next)}
-                  label={school?.showLetterhead ?? true ? 'On' : 'Off'}
-                />
-              </div>
-
-              <div className="bg-white text-slate-900 border border-slate-200 rounded-md p-4">
-                {(school?.showLetterhead ?? true) ? (
-                  <div className="flex items-center gap-4 pb-3 border-b-2 border-slate-900">
-                    <img
-                      src="/api/school/logo"
-                      alt="Logo Sekolah"
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 object-cover rounded shrink-0"
-                    />
-                    <div className="flex-1 text-center">
-                      <p className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
-                        DOKUMEN RESMI SEKOLAH
-                      </p>
-                      <h3 className="text-sm font-bold uppercase text-slate-900">
-                        {school?.name || 'Nama Sekolah'}
-                      </h3>
-                      <p className="text-[11px] text-slate-700">
-                        {school?.address}, Kec. {school?.district}, {school?.regency},{' '}
-                        {school?.province} · NPSN {school?.npsn}
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 text-center py-3">
-                    Kop surat dinonaktifkan — bagian kop surat disembunyikan pada dokumen cetak ber-kop.
-                  </p>
-                )}
-              </div>
-            </div>
+            {/* Kop Surat Sekolah (Permendagri 2023 & Kustom) */}
+            {school && (
+              <LetterheadDesigner
+                mode="full"
+                school={school}
+                config={effectiveLetterheadConfig}
+                showLetterhead={school.showLetterhead ?? true}
+                canUpdateSchool={canUpdateSchool}
+                onChangeConfig={setLetterheadDraft}
+                onToggleShowLetterhead={(next) =>
+                  void handleToggleSchoolAsset('showLetterhead', next)
+                }
+                onSaveConfig={handleSaveLetterheadConfig}
+                onUploadLogo={handleUploadSchoolAsset}
+                onDeleteLogo={handleDeleteSchoolAsset}
+                assetBusy={assetBusy}
+                savingConfig={savingLetterhead}
+                assetVersion={assetVersion}
+              />
+            )}
 
             <div className="bg-white dark:bg-[#111C2E] border border-slate-200 dark:border-slate-800 rounded-lg p-5 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1815,6 +1834,8 @@ export default function PengaturanPage() {
               )}
             </div>
           </div>
+        ) : activeTab === 'pembaruan' ? (
+          <UpdateCheckerPanel showConfig showHistory />
         ) : (
           <div className="space-y-5">
             <AlertBox variant="info">

@@ -441,6 +441,43 @@ export const TUTORIAL_GUIDES: Record<string, TutorialGuideEntry> = {
       ],
     ],
   },
+  '/tentang': {
+    key: '/tentang',
+    menuLabel: 'Informasi Aplikasi',
+    paragraphs: [
+      [
+        { type: 'text', value: 'Halaman ini menampilkan informasi versi aplikasi berdasarkan standar ' },
+        { type: 'chip', value: 'Semantic Versioning 2.0.0' },
+        { type: 'text', value: ', termasuk nomor build, status rilis, dan tanggal rilis aktif.' },
+      ],
+      [
+        { type: 'text', value: 'Administrator juga dapat menjalankan ' },
+        { type: 'chip', value: 'Periksa Pembaruan Sekarang' },
+        { type: 'text', value: ' serta alur update aman berbasis cadangan SQLite otomatis, atau membuka ' },
+        { type: 'chip', value: 'Riwayat Pembaruan' },
+        { type: 'text', value: ' untuk meninjau catatan rilis tiap versi.' },
+      ],
+    ],
+  },
+  '/changelog': {
+    key: '/changelog',
+    menuLabel: 'Riwayat Pembaruan',
+    paragraphs: [
+      [
+        { type: 'text', value: 'Gunakan tab kategori (' },
+        { type: 'chip', value: 'Added' },
+        { type: 'text', value: ', ' },
+        { type: 'chip', value: 'Changed' },
+        { type: 'text', value: ', ' },
+        { type: 'chip', value: 'Fixed' },
+        { type: 'text', value: ', ' },
+        { type: 'chip', value: 'Removed' },
+        { type: 'text', value: ', ' },
+        { type: 'chip', value: 'Security' },
+        { type: 'text', value: ') atau kotak pencarian untuk menelusuri riwayat rilis aplikasi.' },
+      ],
+    ],
+  },
 };
 
 export function resolveTutorialGuide(pathname: string): TutorialGuideEntry {
