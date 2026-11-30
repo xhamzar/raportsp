@@ -170,16 +170,24 @@ export function SklPrintSheet({
   academicYearName,
   record,
   pageBreak,
+  showImageAssets = true,
 }: {
   school: PrintSchoolInfo;
   academicYearName: string;
   record: IjazahPrintRecord;
   pageBreak?: boolean;
+  showImageAssets?: boolean;
 }) {
   const signer = resolveSignerInfo(school, record);
   const avg = computeTranscriptAverage(record.transkripScores) ?? record.finalAverage;
   const issueDate = record.sklDate || record.graduationDate || new Date().toISOString().slice(0, 10);
   const docNumber = record.sklNumber?.trim() || '421.2/     /SKL/2026';
+  const hasCompleteInduk = Boolean(
+    record.isNonAccreditedInduk &&
+      record.indukSchoolName?.trim() &&
+      record.indukSchoolNpsn?.trim() &&
+      record.indukPrincipalName?.trim()
+  );
 
   return (
     <article
@@ -196,9 +204,22 @@ export function SklPrintSheet({
 
       <div className="text-[12px] leading-relaxed text-black space-y-4 mt-2">
         <p className="text-justify">
-          Yang bertanda tangan di bawah ini, {signer.signerTitle} <strong>{school.name}</strong>{' '}
-          (NPSN: <span className="font-mono tabular-nums">{school.npsn}</span>), {school.regency},{' '}
-          {school.province}, menerangkan bahwa:
+          {hasCompleteInduk ? (
+            <>
+              Yang bertanda tangan di bawah ini, <strong>{signer.signerName}</strong>, Kepala{' '}
+              <strong>{record.indukSchoolName}</strong> (NPSN:{' '}
+              <span className="font-mono tabular-nums">{record.indukSchoolNpsn}</span>), menerangkan
+              bahwa peserta didik dari <strong>{school.name}</strong> (NPSN:{' '}
+              <span className="font-mono tabular-nums">{school.npsn}</span>), {school.regency},{' '}
+              {school.province}:
+            </>
+          ) : (
+            <>
+              Yang bertanda tangan di bawah ini, {signer.signerTitle} <strong>{school.name}</strong>{' '}
+              (NPSN: <span className="font-mono tabular-nums">{school.npsn}</span>), {school.regency},{' '}
+              {school.province}, menerangkan bahwa:
+            </>
+          )}
         </p>
 
         <table className="w-full text-[12px] border-collapse ml-2">
@@ -316,7 +337,10 @@ export function SklPrintSheet({
               {school.regency}, {formatIndoDate(issueDate)}
             </p>
             <p>{signer.signerTitle},</p>
-            <IjazahSignatureStampArea school={school} showImageAssets={!signer.useInduk} />
+            <IjazahSignatureStampArea
+              school={school}
+              showImageAssets={showImageAssets && !signer.useInduk}
+            />
             <p className="font-bold underline">{signer.signerName}</p>
             <p className="tabular-nums text-[11px]">NIP. {signer.signerNip}</p>
           </div>
@@ -336,12 +360,14 @@ export function TranskripNilaiPrintSheet({
   record,
   paperSize = 'A4',
   pageBreak,
+  showImageAssets = true,
 }: {
   school: PrintSchoolInfo;
   academicYearName: string;
   record: IjazahPrintRecord;
   paperSize?: 'A4' | 'F4';
   pageBreak?: boolean;
+  showImageAssets?: boolean;
 }) {
   const signer = resolveSignerInfo(school, record);
   const avg = computeTranscriptAverage(record.transkripScores) ?? record.finalAverage;
@@ -465,7 +491,10 @@ export function TranskripNilaiPrintSheet({
               {school.regency}, {formatIndoDate(issueDate)}
             </p>
             <p>{signer.signerTitle},</p>
-            <IjazahSignatureStampArea school={school} showImageAssets={!signer.useInduk} />
+            <IjazahSignatureStampArea
+              school={school}
+              showImageAssets={showImageAssets && !signer.useInduk}
+            />
             <p className="font-bold underline">{signer.signerName}</p>
             <p className="tabular-nums text-[11px]">NIP. {signer.signerNip}</p>
           </div>
@@ -609,33 +638,45 @@ export function SuratPernyataanPedomanSheet({
   mode,
   school,
   applicantName,
+  applicantNik,
   applicantBirth,
   applicantAddress,
   applicantPhone,
+  applicantRegency,
+  applicantProvince,
+  applicantCountry,
   graduationYear,
   ijazahNumber,
   serviceType,
   reason,
   witnessName,
+  witnessNik,
   witnessBirth,
   witnessAddress,
   witnessPhone,
+  witnessSchoolAndYear,
   issueDate,
 }: {
   mode: 'sptjm_pemohon' | 'saksi';
   school: PrintSchoolInfo;
   applicantName: string;
+  applicantNik?: string;
   applicantBirth: string;
   applicantAddress: string;
   applicantPhone: string;
+  applicantRegency?: string;
+  applicantProvince?: string;
+  applicantCountry?: string;
   graduationYear: string;
   ijazahNumber: string;
   serviceType: IjazahServiceType;
   reason: string;
   witnessName?: string;
+  witnessNik?: string;
   witnessBirth?: string;
   witnessAddress?: string;
   witnessPhone?: string;
+  witnessSchoolAndYear?: string;
   issueDate: string;
 }) {
   const isSaksi = mode === 'saksi';
@@ -668,12 +709,18 @@ export function SuratPernyataanPedomanSheet({
             {(isSaksi
               ? [
                   ['Nama Lengkap', witnessName || '................................................'],
+                  ['NIK', witnessNik || '................................................'],
                   ['Tempat, Tanggal Lahir', witnessBirth || '................................................'],
                   ['Alamat', witnessAddress || '................................................'],
                   ['Nomor HP/Telepon', witnessPhone || '................................................'],
+                  [
+                    'Lulus dari',
+                    witnessSchoolAndYear || `${school.name} (Tahun Lulus ${graduationYear || '........'})`,
+                  ],
                 ]
               : [
                   ['Nama Lengkap', applicantName || '................................................'],
+                  ['NIK', applicantNik || '................................................'],
                   ['Tempat, Tanggal Lahir', applicantBirth || '................................................'],
                   ['Alamat', applicantAddress || '................................................'],
                   ['Nomor HP/Telepon', applicantPhone || '................................................'],
@@ -691,12 +738,14 @@ export function SuratPernyataanPedomanSheet({
         {isSaksi ? (
           <>
             <p className="text-justify">
-              Dengan ini menyatakan bersedia menjadi saksi dan menyatakan dengan sesungguhnya bahwa:
+              Dengan ini menyatakan bersedia menjadi saksi sebagai{' '}
+              <strong>teman lulus satu angkatan</strong> dan menyatakan dengan sesungguhnya bahwa:
             </p>
             <table className="w-full border-collapse ml-3">
               <tbody>
                 {[
                   ['Nama Pemohon', applicantName || '................................................'],
+                  ['NIK Pemohon', applicantNik || '................................................'],
                   ['Tempat, Tanggal Lahir', applicantBirth || '................................................'],
                   ['Alamat', applicantAddress || '................................................'],
                   ['Nama Satuan Pendidikan', school.name],
@@ -713,9 +762,9 @@ export function SuratPernyataanPedomanSheet({
               </tbody>
             </table>
             <p className="text-justify">
-              Adalah benar peserta didik yang telah menyelesaikan pendidikan dan lulus dari{' '}
-              <strong>{school.name}</strong> pada tahun lulus <strong>{graduationYear}</strong>.
-              Keterangan pengajuan: {reason || serviceLabel}.
+              Adalah benar teman lulus satu angkatan saya yang telah menyelesaikan pendidikan dan
+              lulus dari <strong>{school.name}</strong> pada tahun lulus{' '}
+              <strong>{graduationYear}</strong>. Keterangan pengajuan: {reason || serviceLabel}.
             </p>
           </>
         ) : (
@@ -729,8 +778,9 @@ export function SuratPernyataanPedomanSheet({
                 {[
                   ['Nama Satuan Pendidikan', school.name],
                   ['Alamat Satuan Pendidikan', `${school.address}, ${school.regency}, ${school.province}`],
-                  ['Kabupaten / Kota', school.regency],
-                  ['Provinsi', school.province],
+                  ['Kabupaten/Kota', applicantRegency?.trim() || school.regency || '-'],
+                  ['Provinsi', applicantProvince?.trim() || school.province || '-'],
+                  ['Negara', applicantCountry?.trim() || 'Indonesia'],
                   ['Tahun Lulus', graduationYear || '........'],
                   ['Nomor Ijazah', ijazahNumber || '................................................'],
                   ['Keterangan / Alasan', reason || serviceLabel],
@@ -792,9 +842,13 @@ export function BeritaAcaraPemusnahanSheet({
   recordNumber,
   destructionDate,
   ownerName,
+  ownerBirth,
+  ownerParentName,
+  ownerNis,
   ownerNisn,
   ijazahNumber,
   graduationYear,
+  academicYearName,
   reason,
   witness1Name,
   witness2Name,
@@ -803,9 +857,13 @@ export function BeritaAcaraPemusnahanSheet({
   recordNumber: string;
   destructionDate: string;
   ownerName: string;
+  ownerBirth?: string;
+  ownerParentName?: string;
+  ownerNis?: string;
   ownerNisn: string;
   ijazahNumber: string;
   graduationYear: string;
+  academicYearName?: string;
   reason: string;
   witness1Name: string;
   witness2Name: string;
@@ -829,34 +887,39 @@ export function BeritaAcaraPemusnahanSheet({
           berikut:
         </p>
 
-        <table className="w-full border-collapse text-[11.5px] text-black">
+        <table className="w-full border-collapse text-[11px] text-black">
           <thead>
             <tr className="bg-slate-100">
-              <th className="border border-black px-2 py-1.5 w-10 text-center">No</th>
-              <th className="border border-black px-2.5 py-1.5 text-left">Nama Pemilik / NISN</th>
+              <th className="border border-black px-2 py-1.5 w-8 text-center">No</th>
+              <th className="border border-black px-2.5 py-1.5 text-left">Identitas Pemilik Ijazah</th>
               <th className="border border-black px-2.5 py-1.5 text-left">Nomor Ijazah</th>
-              <th className="border border-black px-2 py-1.5 w-20 text-center">Tahun</th>
+              <th className="border border-black px-2 py-1.5 w-28 text-center">Tahun Ajaran / Lulus</th>
               <th className="border border-black px-2.5 py-1.5 text-left">Alasan Pemusnahan</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td className="border border-black px-2 py-2 text-center tabular-nums">1</td>
-              <td className="border border-black px-2.5 py-2">
-                <span className="font-semibold">{ownerName || '-'}</span>
-                {ownerNisn && (
-                  <span className="block text-[10.5px] font-mono tabular-nums text-slate-700">
-                    NISN: {ownerNisn}
-                  </span>
-                )}
+              <td className="border border-black px-2 py-2 text-center tabular-nums align-top">1</td>
+              <td className="border border-black px-2.5 py-2 align-top space-y-0.5">
+                <p className="font-semibold">{ownerName || '-'}</p>
+                <p className="text-[10.5px] text-slate-700">
+                  Tempat, Tanggal Lahir: {ownerBirth?.trim() || '-'}
+                </p>
+                <p className="text-[10.5px] text-slate-700">
+                  Nama Orang Tua/Wali: {ownerParentName?.trim() || '-'}
+                </p>
+                <p className="text-[10.5px] font-mono tabular-nums text-slate-700">
+                  Nomor Induk Siswa (NIS): {ownerNis?.trim() || '-'} · NISN: {ownerNisn || '-'}
+                </p>
               </td>
-              <td className="border border-black px-2.5 py-2 font-mono tabular-nums">
+              <td className="border border-black px-2.5 py-2 font-mono tabular-nums align-top">
                 {ijazahNumber || '-'}
               </td>
-              <td className="border border-black px-2 py-2 text-center tabular-nums">
-                {graduationYear || '-'}
+              <td className="border border-black px-2 py-2 text-center tabular-nums align-top">
+                <span className="block font-medium">{academicYearName?.trim() || '-'}</span>
+                <span className="block text-[10px] text-slate-600">Lulus {graduationYear || '-'}</span>
               </td>
-              <td className="border border-black px-2.5 py-2">
+              <td className="border border-black px-2.5 py-2 align-top">
                 {reason || 'Kesalahan penulisan / penerbitan ulang sesuai ketentuan'}
               </td>
             </tr>

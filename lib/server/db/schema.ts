@@ -988,6 +988,9 @@ export const graduationRecords = sqliteTable(
     dntDate: text('dnt_date').default(''),
     sptjmStatus: text('sptjm_status').notNull().default('BELUM_DIUNGGAH'), // BELUM_DIUNGGAH | MENUNGGU_PERSETUJUAN | DISETUJUI | DITOLAK
     sptjmDate: text('sptjm_date').default(''),
+    formatDownloadDate: text('format_download_date').default(''),
+    printDate: text('print_date').default(''),
+    signedDate: text('signed_date').default(''),
     ijazahNumber: text('ijazah_number').default(''),
     sklNumber: text('skl_number').default(''),
     sklDate: text('skl_date').default(''),

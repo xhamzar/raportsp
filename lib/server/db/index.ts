@@ -735,6 +735,9 @@ function ensureTables(sqlite: Database.Database) {
       dnt_date TEXT DEFAULT '',
       sptjm_status TEXT NOT NULL DEFAULT 'BELUM_DIUNGGAH',
       sptjm_date TEXT DEFAULT '',
+      format_download_date TEXT DEFAULT '',
+      print_date TEXT DEFAULT '',
+      signed_date TEXT DEFAULT '',
       ijazah_number TEXT DEFAULT '',
       skl_number TEXT DEFAULT '',
       skl_date TEXT DEFAULT '',
@@ -954,6 +957,25 @@ function ensureTables(sqlite: Database.Database) {
       SET sptjm_status = 'DISETUJUI',
           sptjm_date = COALESCE(NULLIF(dnt_date, ''), graduation_date, '')
       WHERE nomination_status IN ('DNT', 'TERBIT', 'DISERAHKAN')
+    `);
+  }
+  if (!existingGradCols.has('format_download_date')) {
+    sqlite.exec("ALTER TABLE graduation_records ADD COLUMN format_download_date TEXT DEFAULT ''");
+  }
+  let addedPrintDate = false;
+  if (!existingGradCols.has('print_date')) {
+    sqlite.exec("ALTER TABLE graduation_records ADD COLUMN print_date TEXT DEFAULT ''");
+    addedPrintDate = true;
+  }
+  if (!existingGradCols.has('signed_date')) {
+    sqlite.exec("ALTER TABLE graduation_records ADD COLUMN signed_date TEXT DEFAULT ''");
+  }
+  if (addedPrintDate) {
+    sqlite.exec(`
+      UPDATE graduation_records
+      SET print_date = COALESCE(NULLIF(transkrip_date, ''), NULLIF(dnt_date, ''), graduation_date, ''),
+          signed_date = COALESCE(NULLIF(handover_date, ''), NULLIF(transkrip_date, ''), '')
+      WHERE nomination_status IN ('TERBIT', 'DISERAHKAN')
     `);
   }
 }

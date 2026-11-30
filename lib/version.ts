@@ -84,7 +84,7 @@ export const APP_VERSION_INFO: AppVersionInfo = {
   major: pkgVersion.major,
   minor: pkgVersion.minor,
   patch: pkgVersion.patch,
-  buildNumber: process.env.NEXT_PUBLIC_BUILD_NUMBER?.trim() || '20261130.111',
+  buildNumber: process.env.NEXT_PUBLIC_BUILD_NUMBER?.trim() || '20261130.112',
   releaseStatus: 'Stable',
   releaseDate: '2026-11-30',
   semverSpec: 'Semantic Versioning 2.0.0',

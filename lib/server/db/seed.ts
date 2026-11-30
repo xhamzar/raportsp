@@ -51,10 +51,6 @@ import {
   getDefaultRolePermissions,
 } from '../auth/rbac';
 import {
-  generateSampleStudentPhotoPng,
-  saveStudentPhotoFile,
-} from '../services/student-photo';
-import {
   calculateDntDeadline,
   calculateOfficialGraduationDate,
   computeTranscriptAverage,
@@ -361,7 +357,7 @@ async function ensureIjazahSampleData() {
       fatherName: 'Orang Tua Naufal',
       motherName: 'Ibu Naufal',
       parentPhone: '081290006001',
-      needsPhoto: true,
+      needsPhoto: false,
       photoVariant: 0,
       status: 'DISERAHKAN',
       ijazahNumber: `1${satpenCode}${gradYear}00010014`,
@@ -385,7 +381,7 @@ async function ensureIjazahSampleData() {
       fatherName: 'Orang Tua Olivia',
       motherName: 'Ibu Olivia',
       parentPhone: '081290006002',
-      needsPhoto: true,
+      needsPhoto: false,
       photoVariant: 1,
       status: 'TERBIT',
       ijazahNumber: `1${satpenCode}${gradYear}00010022`,
@@ -409,7 +405,7 @@ async function ensureIjazahSampleData() {
       fatherName: 'Orang Tua Prabu',
       motherName: 'Ibu Prabu',
       parentPhone: '081290006003',
-      needsPhoto: true,
+      needsPhoto: false,
       photoVariant: 2,
       status: 'DNT',
       ijazahNumber: '',
@@ -433,7 +429,7 @@ async function ensureIjazahSampleData() {
       fatherName: 'Ahmad Kamil',
       motherName: 'Nurul Hidayah',
       parentPhone: '081290006004',
-      needsPhoto: true,
+      needsPhoto: false,
       photoVariant: 3,
       status: 'LULUS',
       ijazahNumber: '',
@@ -457,7 +453,7 @@ async function ensureIjazahSampleData() {
       fatherName: 'Budi Prakoso',
       motherName: 'Siti Rahayu',
       parentPhone: '081290006005',
-      needsPhoto: true,
+      needsPhoto: false,
       photoVariant: 4,
       status: 'DNS',
       ijazahNumber: '',
@@ -554,16 +550,6 @@ async function ensureIjazahSampleData() {
       }
     }
 
-    if (cand.needsPhoto && !currentPhotoPath.trim()) {
-      const pngBuffer = generateSampleStudentPhotoPng(cand.photoVariant);
-      const saved = saveStudentPhotoFile(studentId, pngBuffer);
-      currentPhotoPath = saved.fileName;
-      await db
-        .update(students)
-        .set({ photoPath: currentPhotoPath, updatedAt: now })
-        .where(eq(students.id, studentId));
-    }
-
     await db
       .insert(classStudents)
       .values({
@@ -633,6 +619,9 @@ async function ensureIjazahSampleData() {
       const isPostGraduation = ['LULUS', 'DNT', 'TERBIT', 'DISERAHKAN'].includes(cand.status);
       const isPostDnt = ['DNT', 'TERBIT', 'DISERAHKAN'].includes(cand.status);
       const isIssued = ['TERBIT', 'DISERAHKAN'].includes(cand.status);
+      const sampleDownloadDate = isIssued ? `${gradYear}-06-25` : '';
+      const samplePrintDate = isIssued ? `${gradYear}-06-26` : '';
+      const sampleSignedDate = isIssued ? `${gradYear}-06-27` : '';
 
       const [createdRec] = await db
         .insert(graduationRecords)
@@ -647,6 +636,11 @@ async function ensureIjazahSampleData() {
           skKelulusanNumber: isPostGraduation ? skNumber : '',
           graduationDate: isPostGraduation ? officialGrad.date : '',
           dntDate: isPostDnt ? dntDate : '',
+          sptjmStatus: isPostDnt ? 'DISETUJUI' : 'BELUM_DIUNGGAH',
+          sptjmDate: isPostDnt ? dntDate : '',
+          formatDownloadDate: sampleDownloadDate,
+          printDate: samplePrintDate,
+          signedDate: sampleSignedDate,
           ijazahNumber: cand.ijazahNumber,
           sklNumber: cand.sklNumber,
           sklDate: cand.sklNumber ? officialGrad.date : '',

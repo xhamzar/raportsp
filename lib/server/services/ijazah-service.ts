@@ -276,6 +276,9 @@ export async function getIjazahWorkspaceData(
       nominationStatus: row.record.nominationStatus as IjazahNominationStatus,
       sptjmStatus: (row.record.sptjmStatus || 'BELUM_DIUNGGAH') as SptjmStatus,
       sptjmDate: row.record.sptjmDate || '',
+      formatDownloadDate: row.record.formatDownloadDate || '',
+      printDate: row.record.printDate || '',
+      signedDate: row.record.signedDate || '',
       student: {
         ...row.student,
         photoUrl: row.student.photoPath
@@ -546,6 +549,9 @@ export async function updateGraduationRecord(
     nominationStatus?: IjazahNominationStatus;
     sptjmStatus?: SptjmStatus;
     sptjmDate?: string;
+    formatDownloadDate?: string;
+    printDate?: string;
+    signedDate?: string;
     ijazahNumber?: string;
     skKelulusanNumber?: string;
     graduationDate?: string;
@@ -657,9 +663,18 @@ export async function updateGraduationRecord(
     nextAverage = computeTranscriptAverage(roundedItems);
   }
 
+  const effectiveFormatDownloadDate = (
+    input.formatDownloadDate ??
+    existing.formatDownloadDate ??
+    ''
+  ).trim();
+  const effectivePrintDate = (input.printDate ?? existing.printDate ?? '').trim();
+  const effectiveSignedDate = (input.signedDate ?? existing.signedDate ?? '').trim();
+
   let nextStatus = (input.nominationStatus || existing.nominationStatus) as IjazahNominationStatus;
   if (
     normalizedIjazah &&
+    effectivePrintDate &&
     input.nominationStatus === undefined &&
     ['RESIDU', 'DNS', 'LULUS', 'DNT'].includes(nextStatus)
   ) {
@@ -704,6 +719,18 @@ export async function updateGraduationRecord(
   }
 
   if (nextStatus === 'TERBIT') {
+    // F6: TERBIT hanya boleh bila Nomor Ijazah 15 digit sudah diisi DAN Tanggal Cetak Ijazah (printDate) terisi
+    if (!normalizedIjazah) {
+      throw new Error(
+        'VALIDATION: Status Ijazah Terbit hanya dapat ditetapkan setelah Nomor Ijazah Nasional (15 digit) diisi.'
+      );
+    }
+    if (!effectivePrintDate) {
+      throw new Error(
+        'VALIDATION: Status Ijazah Terbit hanya dapat ditetapkan setelah Tanggal Cetak Ijazah diisi.'
+      );
+    }
+
     const effectiveScores = safeParseJson<TranscriptSubjectItem[]>(nextScoresJson, []);
     const emptySubjects = effectiveScores
       .filter((s) => typeof s.finalScore !== 'number' || !Number.isFinite(s.finalScore))
@@ -717,15 +744,28 @@ export async function updateGraduationRecord(
     }
   }
 
-  // F3: Validasi tanggal kelulusan resmi (simpan + peringatan keras) & batas DNT 14 hari kerja (tolak)
+  // F3, F12, F15: Validasi tanggal kelulusan resmi, tanggal SKL = kelulusan, dan pas foto sebelum TERBIT
   const officialGrad = calculateOfficialGraduationDate(school?.jenjang, gradYear, holidayDates);
   const effectiveGradDate = (input.graduationDate ?? existing.graduationDate ?? '').trim();
   const effectiveDntDate = (input.dntDate ?? existing.dntDate ?? '').trim();
+  const effectiveSklDate = (input.sklDate ?? existing.sklDate ?? '').trim();
   const validationWarnings: string[] = [];
 
   if (effectiveGradDate && effectiveGradDate !== officialGrad.date) {
     validationWarnings.push(
       `Tanggal kelulusan (${effectiveGradDate}) menyimpang dari tanggal resmi ${officialGrad.date} (${officialGrad.ruleLabel}); pastikan ada dasar perubahan.`
+    );
+  }
+
+  if (effectiveSklDate && effectiveGradDate && effectiveSklDate !== effectiveGradDate) {
+    validationWarnings.push(
+      'Tanggal SKL harus sama dengan tanggal penetapan kelulusan sesuai Pedoman Bab II.D.2.g.'
+    );
+  }
+
+  if (nextStatus === 'TERBIT' && !(studentRow?.photoPath || '').trim()) {
+    validationWarnings.push(
+      'Peringatan keras: Murid belum memiliki pas foto 3x4 — pas foto wajib dibubuhkan pada Ijazah sebelum ditandatangani (Pedoman Bab II.F.2.c).'
     );
   }
 
@@ -772,6 +812,9 @@ export async function updateGraduationRecord(
       nominationStatus: nextStatus,
       sptjmStatus: nextSptjmStatus,
       sptjmDate: nextSptjmDate,
+      formatDownloadDate: effectiveFormatDownloadDate,
+      printDate: effectivePrintDate,
+      signedDate: effectiveSignedDate,
       ijazahNumber: normalizedIjazah,
       skKelulusanNumber: input.skKelulusanNumber ?? existing.skKelulusanNumber,
       graduationDate: input.graduationDate ?? existing.graduationDate,
@@ -844,6 +887,7 @@ export async function importIjazahNumbers(
       recordId: graduationRecords.id,
       classId: graduationRecords.classId,
       nominationStatus: graduationRecords.nominationStatus,
+      printDate: graduationRecords.printDate,
       transkripScoresJson: graduationRecords.transkripScoresJson,
     })
     .from(students)
@@ -941,9 +985,11 @@ export async function importIjazahNumbers(
     seenInBatch.add(validation.normalized);
     numberOwnerMap.set(validation.normalized, stu.recordId);
 
-    const nextStatus = ['RESIDU', 'DNS', 'LULUS', 'DNT'].includes(stu.nominationStatus || '')
-      ? 'TERBIT'
-      : stu.nominationStatus || 'TERBIT';
+    const nextStatus =
+      (stu.printDate || '').trim() &&
+      ['RESIDU', 'DNS', 'LULUS', 'DNT'].includes(stu.nominationStatus || '')
+        ? 'TERBIT'
+        : stu.nominationStatus || 'DNT';
 
     await db
       .update(graduationRecords)

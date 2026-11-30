@@ -4,6 +4,34 @@ Seluruh perubahan penting pada proyek **SEKOLAHKITA — Sistem Manajemen Sekolah
 
 Format penulisan mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan standar penomoran versi mengacu pada [Semantic Versioning 2.0.0](https://semver.org/lang/id/).
 
+## [1.1.2] — 2026-11-30 (`Stable` · Build `20261130.112`)
+
+Pembaruan *patch* Batch 2 untuk penyempurnaan kepatuhan modul **Pengelolaan Ijazah** sesuai **Pedoman Pengelolaan Ijazah Kemendikdasmen 2025 (Permendikbudristek No. 58 Tahun 2024)**.
+
+### Added
+- Pelacakan pencetakan & pengesahan ijazah (`format_download_date`, `print_date`, `signed_date`) pada tabel `graduation_records` melalui migrasi `ensureTables()`, beserta seksi **"Pencetakan & Pengesahan Ijazah"** di modal edit nominasi dan catatan bahwa format cetak ijazah fisik bersumber dari sistem Kementerian.
+- Toggle **"Cetak tanpa gambar tanda tangan/stempel"** pada tab SKL & Transkrip beserta peringatan kepatuhan pindaian vs TTE tersertifikasi di bawah area pratinjau cetak.
+- Field **NIK** pemohon/saksi, sekolah & tahun lulus saksi (*teman lulus satu angkatan*), wilayah **Kabupaten/Kota, Provinsi, Negara** pada SPTJM Pemohon, serta kelengkapan **Tempat/Tanggal Lahir, Nama Orang Tua/Wali, NIS, dan Tahun Ajaran** pada **Berita Acara Pemusnahan**.
+- Penampilan peringatan **pas foto 3x4 belum diunggah** dengan ikon kamera di tabel nominasi serta peringatan keras apabila status `TERBIT` ditetapkan tanpa pas foto.
+- Catatan penegasan draf **SPTJM** di bawah tombol cetak dokumen legal.
+
+### Changed
+- Penetapan status `TERBIT` kini mensyaratkan **Nomor Ijazah Nasional 15 digit** sekaligus **Tanggal Cetak Ijazah (`print_date`)** terisi.
+- Kalimat pembuka **SKL** untuk satuan pendidikan tidak terakreditasi yang **menginduk** kini menyebut Kepala Sekolah Induk dan menerangkan asal sekolah peserta didik beserta NPSN-nya.
+- Daftar periksa syarat layanan **`SURAT_PENGGANTI`**, **`LEGALISIR`**, dan **`RALAT_PRA_2024`** dilengkapi butir Akta Kelahiran, KTP/KK pemohon, dan penetapan pengadilan (perubahan nama).
+
+### Fixed
+- Peringatan keras pada sisi server & modal edit apabila **Tanggal SKL** berbeda dari **Tanggal Kelulusan** (Pedoman Bab II.D.2.g), beserta petunjuk pengisian di bawah input Tanggal SKL.
+
+### Removed
+- Penghapusan pembuatan **foto sampel otomatis** pada seeder demo Pengelolaan Ijazah agar peringatan pas foto muncul secara alami.
+- Penghapusan butir **SKCK** dari checklist persyaratan layanan **`PERBAIKAN`**.
+
+### Security
+- Penguatan jejak audit pencetakan & pengesahan dokumen ijazah serta pencegahan penggunaan gambar tanda tangan pindaian tanpa peringatan kepatuhan TTE.
+
+---
+
 ## [1.1.1] — 2026-11-30 (`Stable` · Build `20261130.111`)
 
 Pembaruan *patch* yang menegakkan validasi aktif **Pedoman Pengelolaan Ijazah Kemendikdasmen 2025 (Permendikbudristek No. 58 Tahun 2024)** pada transisi status, jadwal kelulusan & DNT, pelacakan SPTJM, ketelitian nilai transkrip, sekolah induk, serta checklist layanan BAB IV.

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   Calendar,
+  Camera,
   CheckCircle2,
   ClipboardList,
   Download,
@@ -95,6 +96,9 @@ interface WorkspaceRecord extends IjazahPrintRecord {
   gradeLevel: number;
   sptjmStatus: SptjmStatus;
   sptjmDate?: string | null;
+  formatDownloadDate?: string | null;
+  printDate?: string | null;
+  signedDate?: string | null;
   handoverDate?: string | null;
   handoverRecipient?: string | null;
   notes?: string | null;
@@ -199,6 +203,10 @@ export default function PengelolaanIjazahPage() {
     nominationStatus: 'DNS' as IjazahNominationStatus,
     sptjmStatus: 'BELUM_DIUNGGAH' as SptjmStatus,
     sptjmDate: '',
+    formatDownloadDate: '',
+    printDate: '',
+    signedDate: '',
+    photoAffixed: false,
     ijazahNumber: '',
     skKelulusanNumber: '',
     graduationDate: '',
@@ -228,6 +236,7 @@ export default function PengelolaanIjazahPage() {
   const [printStudentId, setPrintStudentId] = useState<string>('');
   const [sklOrTranskrip, setSklOrTranskrip] = useState<'skl' | 'transkrip'>('skl');
   const [paperSize, setPaperSize] = useState<'A4' | 'F4'>('A4');
+  const [hideSignatureAssets, setHideSignatureAssets] = useState<boolean>(false);
   const [editingScoresOpen, setEditingScoresOpen] = useState<boolean>(false);
   const [scoreDrafts, setScoreDrafts] = useState<TranscriptSubjectItem[]>([]);
   const [savingScores, setSavingScores] = useState<boolean>(false);
@@ -237,22 +246,33 @@ export default function PengelolaanIjazahPage() {
     'sptjm_sekolah' | 'sptjm_pemohon' | 'saksi' | 'berita_acara'
   >('sptjm_sekolah');
   const [legalForm, setLegalForm] = useState({
+    selectedRecordId: '',
     skKelulusanNumber: '421.2/088/SK-LULUS/2026',
     graduationDate: '',
     dntDate: '',
     applicantName: '',
+    applicantNik: '',
     applicantBirth: '',
     applicantAddress: '',
     applicantPhone: '',
     applicantNisn: '',
+    applicantRegency: '',
+    applicantProvince: '',
+    applicantCountry: 'Indonesia',
+    ownerBirth: '',
+    ownerParentName: '',
+    ownerNis: '',
+    academicYearName: '',
     graduationYear: '2026',
     ijazahNumber: '',
     serviceType: 'PERBAIKAN' as IjazahServiceType,
     reason: 'Kesalahan penulisan identitas / penerbitan ulang sesuai Pedoman 2025',
     witnessName: '',
+    witnessNik: '',
     witnessBirth: '',
     witnessAddress: '',
     witnessPhone: '',
+    witnessSchoolAndYear: '',
     witness2Name: '',
     recordNumber: '421.2/091/BA-IJAZAH/2026',
     issueDate: new Date().toISOString().slice(0, 10),
@@ -310,6 +330,9 @@ export default function PengelolaanIjazahPage() {
         graduationDate: prev.graduationDate || data.officialTimeline?.graduationDate || '',
         dntDate: prev.dntDate || data.officialTimeline?.dntDeadline || '',
         graduationYear: String(data.graduationYear || prev.graduationYear),
+        academicYearName: prev.academicYearName || data.activeYear?.name || '',
+        applicantRegency: prev.applicantRegency || data.school?.regency || '',
+        applicantProvince: prev.applicantProvince || data.school?.province || '',
       }));
       if (data.records?.length > 0) {
         setPrintStudentId((prev) => prev || String(data.records[0].id));
@@ -404,6 +427,10 @@ export default function PengelolaanIjazahPage() {
       nominationStatus: rec.nominationStatus as IjazahNominationStatus,
       sptjmStatus: (rec.sptjmStatus || 'BELUM_DIUNGGAH') as SptjmStatus,
       sptjmDate: rec.sptjmDate || '',
+      formatDownloadDate: rec.formatDownloadDate || '',
+      printDate: rec.printDate || '',
+      signedDate: rec.signedDate || '',
+      photoAffixed: Boolean((rec.printDate || rec.signedDate) && rec.student.photoUrl),
       ijazahNumber: rec.ijazahNumber || '',
       skKelulusanNumber: rec.skKelulusanNumber || '',
       graduationDate: rec.graduationDate || workspace?.officialTimeline.graduationDate || '',
@@ -428,12 +455,14 @@ export default function PengelolaanIjazahPage() {
     if (!editingRecord) return;
     setSavingRecord(true);
     try {
+      const { photoAffixed: _photoAffixed, ...payloadFields } = editForm;
+      void _photoAffixed;
       const res = await fetch('/api/ijazah', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
         body: JSON.stringify({
           id: editingRecord.id,
-          ...editForm,
+          ...payloadFields,
         }),
       });
       const json = await res.json();
@@ -442,8 +471,10 @@ export default function PengelolaanIjazahPage() {
         return;
       }
       notify('success', `Data ijazah ${editingRecord.student.fullName} berhasil disimpan.`);
-      if (Array.isArray(json.record?.validationWarnings) && json.record.validationWarnings.length > 0) {
-        notify('info', json.record.validationWarnings[0]);
+      if (Array.isArray(json.record?.validationWarnings)) {
+        for (const warn of json.record.validationWarnings) {
+          notify('info', warn);
+        }
       }
       setEditingRecord(null);
       await loadWorkspace();
@@ -895,14 +926,26 @@ export default function PengelolaanIjazahPage() {
 
   const populateLegalFormFromService = (srv: WorkspaceServiceRequest) => {
     const rec = workspace?.records.find((r) => r.id === srv.graduationRecordId);
+    const parentDisplay =
+      rec?.student.fatherName?.trim() ||
+      rec?.student.motherName?.trim() ||
+      rec?.student.guardianName?.trim() ||
+      '';
+    const birthDisplay = rec
+      ? `${rec.student.birthPlace}, ${formatIndoDate(rec.student.birthDate)}`
+      : '';
     setLegalForm((prev) => ({
       ...prev,
+      selectedRecordId: rec ? String(rec.id) : '',
       applicantName: srv.applicantName,
+      applicantNik: rec?.student.nik || prev.applicantNik,
       applicantNisn: srv.applicantNisn || rec?.student.nisn || '',
-      applicantBirth: rec
-        ? `${rec.student.birthPlace}, ${formatIndoDate(rec.student.birthDate)}`
-        : prev.applicantBirth,
+      applicantBirth: birthDisplay || prev.applicantBirth,
       applicantAddress: rec?.student.address || prev.applicantAddress,
+      ownerBirth: birthDisplay || prev.ownerBirth,
+      ownerParentName: parentDisplay || prev.ownerParentName,
+      ownerNis: rec?.student.nis || prev.ownerNis,
+      academicYearName: workspace?.activeYear.name || prev.academicYearName,
       ijazahNumber: srv.oldIjazahNumber || srv.newIjazahNumber || rec?.ijazahNumber || '',
       serviceType: srv.serviceType,
       reason: srv.reason,
@@ -1103,6 +1146,12 @@ export default function PengelolaanIjazahPage() {
                   </AlertBox>
                 )}
 
+                <AlertBox variant="info" title="Ketentuan Format Pencetakan Ijazah">
+                  Dokumen fisik Ijazah dicetak menggunakan format resmi yang diunduh dari sistem
+                  Kementerian, bukan dicetak dari aplikasi ini. Gunakan menu Edit Nominasi untuk
+                  mencatat tanggal unduh format, tanggal cetak, dan pengesahan Ijazah.
+                </AlertBox>
+
                 <div className="bg-white dark:bg-[#111C2E] border border-slate-200 dark:border-slate-800 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5 flex-1">
                     <div className="relative flex-1 min-w-[210px] max-w-xs">
@@ -1249,6 +1298,12 @@ export default function PengelolaanIjazahPage() {
                                   {emptySubjects.length > 0 && (
                                     <p className="text-[11px] leading-snug text-rose-700 dark:text-rose-300 font-medium">
                                       Nilai {emptySubjects.join(', ')} belum ada — lengkapi di modul asesmen atau editor nilai
+                                    </p>
+                                  )}
+                                  {rec.dnsDiagnostics.warnings.length > 0 && (
+                                    <p className="inline-flex items-start gap-1 text-[11px] leading-snug text-amber-700 dark:text-amber-300">
+                                      <Camera className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                                      <span>{rec.dnsDiagnostics.warnings.join(' ')}</span>
                                     </p>
                                   )}
                                 </td>
@@ -1411,6 +1466,15 @@ export default function PengelolaanIjazahPage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
+                    <label className="inline-flex items-center gap-2 px-2.5 h-8 text-xs font-medium rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/50 text-slate-700 dark:text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={hideSignatureAssets}
+                        onChange={(e) => setHideSignatureAssets(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      <span>Cetak tanpa gambar tanda tangan/stempel</span>
+                    </label>
                     {activePrintRecord && workspace.permissions.canEdit && (
                       <Button
                         variant="outline"
@@ -1458,25 +1522,43 @@ export default function PengelolaanIjazahPage() {
                     description='Silakan tarik calon lulusan terlebih dahulu pada tab "DNS, DNT & Nomor Ijazah".'
                   />
                 ) : (
-                  <div
-                    ref={printAreaRef}
-                    className="bg-slate-100/80 dark:bg-slate-900/60 p-4 sm:p-6 rounded-lg border border-slate-200 dark:border-slate-800 print:bg-white print:p-0 print:border-0"
-                  >
-                    {sklOrTranskrip === 'skl' ? (
-                      <SklPrintSheet
-                        school={workspace.school}
-                        academicYearName={workspace.activeYear.name}
-                        record={activePrintRecord}
-                      />
-                    ) : (
-                      <TranskripNilaiPrintSheet
-                        school={workspace.school}
-                        academicYearName={workspace.activeYear.name}
-                        record={activePrintRecord}
-                        paperSize={paperSize}
-                      />
-                    )}
-                  </div>
+                  <>
+                    <div
+                      ref={printAreaRef}
+                      className="bg-slate-100/80 dark:bg-slate-900/60 p-4 sm:p-6 rounded-lg border border-slate-200 dark:border-slate-800 print:bg-white print:p-0 print:border-0"
+                    >
+                      {sklOrTranskrip === 'skl' ? (
+                        <SklPrintSheet
+                          school={workspace.school}
+                          academicYearName={workspace.activeYear.name}
+                          record={activePrintRecord}
+                          showImageAssets={!hideSignatureAssets}
+                        />
+                      ) : (
+                        <TranskripNilaiPrintSheet
+                          school={workspace.school}
+                          academicYearName={workspace.activeYear.name}
+                          record={activePrintRecord}
+                          paperSize={paperSize}
+                          showImageAssets={!hideSignatureAssets}
+                        />
+                      )}
+                    </div>
+                    {!hideSignatureAssets &&
+                      !activePrintRecord.isNonAccreditedInduk &&
+                      (((workspace.school.showPrincipalSignature ?? true) &&
+                        Boolean(workspace.school.principalSignaturePath)) ||
+                        ((workspace.school.showSchoolStamp ?? true) &&
+                          Boolean(workspace.school.schoolStampPath))) && (
+                        <div className="no-print">
+                          <AlertBox variant="warning" title="Catatan Keabsahan Tanda Tangan Pindaian">
+                            Gambar tanda tangan ini adalah pindaian, bukan tanda tangan elektronik
+                            tersertifikasi. Untuk dokumen resmi, cetak tanpa gambar tanda tangan lalu
+                            tandatangani basah dan bubuhkan stempel, atau gunakan TTE tersertifikasi.
+                          </AlertBox>
+                        </div>
+                      )}
+                  </>
                 )}
               </div>
             )}
@@ -1549,6 +1631,13 @@ export default function PengelolaanIjazahPage() {
                     </div>
                   </div>
 
+                  {(legalDocType === 'sptjm_sekolah' || legalDocType === 'sptjm_pemohon') && (
+                    <AlertBox variant="info" title="Catatan Kesesuaian Format SPTJM">
+                      Format ini dibuat aplikasi sebagai draf; pastikan isinya sama dengan format
+                      SPTJM resmi yang diunduh dari sistem Kementerian sebelum diunggah.
+                    </AlertBox>
+                  )}
+
                   {legalDocType === 'sptjm_sekolah' ? (
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                       <Input
@@ -1576,141 +1665,287 @@ export default function PengelolaanIjazahPage() {
                       />
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                      <Input
-                        label="Nama Pemohon / Pemilik Ijazah"
-                        value={legalForm.applicantName}
-                        onChange={(e) =>
-                          setLegalForm((p) => ({ ...p, applicantName: e.target.value }))
-                        }
-                        placeholder="Contoh: Bintang Pratama"
-                      />
-                      <Input
-                        label="Nomor Ijazah"
-                        value={legalForm.ijazahNumber}
-                        onChange={(e) =>
-                          setLegalForm((p) => ({ ...p, ijazahNumber: e.target.value }))
-                        }
-                        placeholder="15 digit atau nomor seri lama"
-                      />
-                      <Input
-                        label="Tahun Lulus"
-                        value={legalForm.graduationYear}
-                        onChange={(e) =>
-                          setLegalForm((p) => ({ ...p, graduationYear: e.target.value }))
-                        }
-                      />
-                      {legalDocType === 'berita_acara' ? (
-                        <>
-                          <Input
-                            label="Nomor Berita Acara"
-                            value={legalForm.recordNumber}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, recordNumber: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="NISN Pemilik"
-                            value={legalForm.applicantNisn}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, applicantNisn: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Tanggal Pemusnahan"
-                            type="date"
-                            value={legalForm.issueDate}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, issueDate: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Nama Saksi I"
-                            value={legalForm.witnessName}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, witnessName: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Nama Saksi II"
-                            value={legalForm.witness2Name}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, witness2Name: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Alasan Pemusnahan"
-                            value={legalForm.reason}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, reason: e.target.value }))
-                            }
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <Input
-                            label="Tempat, Tanggal Lahir Pemohon"
-                            value={legalForm.applicantBirth}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, applicantBirth: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Alamat Pemohon"
-                            value={legalForm.applicantAddress}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, applicantAddress: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="No. HP Pemohon"
-                            value={legalForm.applicantPhone}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, applicantPhone: e.target.value }))
-                            }
-                          />
-                          {legalDocType === 'saksi' && (
-                            <>
-                              <Input
-                                label="Nama Saksi"
-                                value={legalForm.witnessName}
-                                onChange={(e) =>
-                                  setLegalForm((p) => ({ ...p, witnessName: e.target.value }))
-                                }
-                              />
-                              <Input
-                                label="TTL Saksi"
-                                value={legalForm.witnessBirth}
-                                onChange={(e) =>
-                                  setLegalForm((p) => ({ ...p, witnessBirth: e.target.value }))
-                                }
-                              />
-                              <Input
-                                label="Alamat & No. HP Saksi"
-                                value={legalForm.witnessAddress}
-                                onChange={(e) =>
-                                  setLegalForm((p) => ({ ...p, witnessAddress: e.target.value }))
-                                }
-                              />
-                            </>
-                          )}
-                          <Input
-                            label="Tanggal Surat"
-                            type="date"
-                            value={legalForm.issueDate}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, issueDate: e.target.value }))
-                            }
-                          />
-                          <Input
-                            label="Keterangan / Alasan"
-                            value={legalForm.reason}
-                            onChange={(e) =>
-                              setLegalForm((p) => ({ ...p, reason: e.target.value }))
-                            }
-                          />
-                        </>
-                      )}
+                    <div className="space-y-3">
+                      <Select
+                        label="Ambil Data Pemilik / Pemohon dari Daftar Nominasi (Opsional)"
+                        value={legalForm.selectedRecordId}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const rec = workspace.records.find((r) => String(r.id) === val);
+                          if (!rec) {
+                            setLegalForm((p) => ({ ...p, selectedRecordId: '' }));
+                            return;
+                          }
+                          const parentDisplay =
+                            rec.student.fatherName?.trim() ||
+                            rec.student.motherName?.trim() ||
+                            rec.student.guardianName?.trim() ||
+                            '';
+                          const birthDisplay = `${rec.student.birthPlace}, ${formatIndoDate(
+                            rec.student.birthDate
+                          )}`;
+                          setLegalForm((p) => ({
+                            ...p,
+                            selectedRecordId: val,
+                            applicantName: rec.student.fullName,
+                            applicantNik: rec.student.nik || p.applicantNik,
+                            applicantNisn: rec.student.nisn,
+                            applicantBirth: birthDisplay,
+                            applicantAddress: rec.student.address || p.applicantAddress,
+                            ownerBirth: birthDisplay,
+                            ownerParentName: parentDisplay,
+                            ownerNis: rec.student.nis,
+                            academicYearName: workspace.activeYear.name,
+                            ijazahNumber: rec.ijazahNumber || p.ijazahNumber,
+                          }));
+                        }}
+                      >
+                        <option value="">-- Input Manual --</option>
+                        {workspace.records.map((r) => (
+                          <option key={r.id} value={String(r.id)}>
+                            {r.student.fullName} (NISN {r.student.nisn} · Kelas {r.className})
+                          </option>
+                        ))}
+                      </Select>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                        <Input
+                          label="Nama Pemohon / Pemilik Ijazah"
+                          value={legalForm.applicantName}
+                          onChange={(e) =>
+                            setLegalForm((p) => ({ ...p, applicantName: e.target.value }))
+                          }
+                          placeholder="Contoh: Bintang Pratama"
+                        />
+                        <Input
+                          label="Nomor Ijazah"
+                          value={legalForm.ijazahNumber}
+                          onChange={(e) =>
+                            setLegalForm((p) => ({ ...p, ijazahNumber: e.target.value }))
+                          }
+                          placeholder="15 digit atau nomor seri lama"
+                        />
+                        <Input
+                          label="Tahun Lulus"
+                          value={legalForm.graduationYear}
+                          onChange={(e) =>
+                            setLegalForm((p) => ({ ...p, graduationYear: e.target.value }))
+                          }
+                        />
+                        {legalDocType === 'berita_acara' ? (
+                          <>
+                            <Input
+                              label="Nomor Berita Acara"
+                              value={legalForm.recordNumber}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, recordNumber: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Tempat, Tanggal Lahir"
+                              value={legalForm.ownerBirth}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, ownerBirth: e.target.value }))
+                              }
+                              placeholder="Contoh: Jakarta, 10 Mei 2014"
+                            />
+                            <Input
+                              label="Nama Orang Tua/Wali"
+                              value={legalForm.ownerParentName}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, ownerParentName: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Nomor Induk Siswa (NIS)"
+                              value={legalForm.ownerNis}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, ownerNis: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="NISN Pemilik"
+                              value={legalForm.applicantNisn}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, applicantNisn: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Tahun Ajaran"
+                              value={legalForm.academicYearName}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, academicYearName: e.target.value }))
+                              }
+                              placeholder="Contoh: 2025/2026"
+                            />
+                            <Input
+                              label="Tanggal Pemusnahan"
+                              type="date"
+                              value={legalForm.issueDate}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, issueDate: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Nama Saksi I"
+                              value={legalForm.witnessName}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, witnessName: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Nama Saksi II"
+                              value={legalForm.witness2Name}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, witness2Name: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Alasan Pemusnahan"
+                              value={legalForm.reason}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, reason: e.target.value }))
+                              }
+                            />
+                          </>
+                        ) : (
+                          <>
+                            <Input
+                              label="NIK Pemohon (16 Digit)"
+                              value={legalForm.applicantNik}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, applicantNik: e.target.value }))
+                              }
+                              placeholder="16 digit angka sesuai KTP/KK"
+                              className="font-mono tabular-nums"
+                            />
+                            <Input
+                              label="Tempat, Tanggal Lahir Pemohon"
+                              value={legalForm.applicantBirth}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, applicantBirth: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Alamat Pemohon"
+                              value={legalForm.applicantAddress}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, applicantAddress: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="No. HP Pemohon"
+                              value={legalForm.applicantPhone}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, applicantPhone: e.target.value }))
+                              }
+                            />
+                            {legalDocType === 'sptjm_pemohon' && (
+                              <>
+                                <Input
+                                  label="Kabupaten/Kota (isi - jika SILN)"
+                                  value={legalForm.applicantRegency}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({
+                                      ...p,
+                                      applicantRegency: e.target.value,
+                                    }))
+                                  }
+                                />
+                                <Input
+                                  label="Provinsi (isi - jika SILN)"
+                                  value={legalForm.applicantProvince}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({
+                                      ...p,
+                                      applicantProvince: e.target.value,
+                                    }))
+                                  }
+                                />
+                                <Input
+                                  label="Negara"
+                                  value={legalForm.applicantCountry}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({
+                                      ...p,
+                                      applicantCountry: e.target.value,
+                                    }))
+                                  }
+                                />
+                              </>
+                            )}
+                            {legalDocType === 'saksi' && (
+                              <>
+                                <Input
+                                  label="Nama Saksi (Teman Seangkatan)"
+                                  value={legalForm.witnessName}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({ ...p, witnessName: e.target.value }))
+                                  }
+                                />
+                                <Input
+                                  label="NIK Saksi (16 Digit)"
+                                  value={legalForm.witnessNik}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({ ...p, witnessNik: e.target.value }))
+                                  }
+                                  placeholder="16 digit angka sesuai KTP"
+                                  className="font-mono tabular-nums"
+                                />
+                                <Input
+                                  label="TTL Saksi"
+                                  value={legalForm.witnessBirth}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({ ...p, witnessBirth: e.target.value }))
+                                  }
+                                />
+                                <Input
+                                  label="Alamat Saksi"
+                                  value={legalForm.witnessAddress}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({
+                                      ...p,
+                                      witnessAddress: e.target.value,
+                                    }))
+                                  }
+                                />
+                                <Input
+                                  label="No. HP Saksi"
+                                  value={legalForm.witnessPhone}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({ ...p, witnessPhone: e.target.value }))
+                                  }
+                                />
+                                <Input
+                                  label="Lulus dari (Satpen & Tahun Lulus Saksi)"
+                                  value={legalForm.witnessSchoolAndYear}
+                                  onChange={(e) =>
+                                    setLegalForm((p) => ({
+                                      ...p,
+                                      witnessSchoolAndYear: e.target.value,
+                                    }))
+                                  }
+                                  placeholder={`${workspace.school.name} (${legalForm.graduationYear})`}
+                                />
+                              </>
+                            )}
+                            <Input
+                              label="Tanggal Surat"
+                              type="date"
+                              value={legalForm.issueDate}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, issueDate: e.target.value }))
+                              }
+                            />
+                            <Input
+                              label="Keterangan / Alasan"
+                              value={legalForm.reason}
+                              onChange={(e) =>
+                                setLegalForm((p) => ({ ...p, reason: e.target.value }))
+                              }
+                            />
+                          </>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1738,17 +1973,23 @@ export default function PengelolaanIjazahPage() {
                       mode={legalDocType}
                       school={workspace.school}
                       applicantName={legalForm.applicantName}
+                      applicantNik={legalForm.applicantNik}
                       applicantBirth={legalForm.applicantBirth}
                       applicantAddress={legalForm.applicantAddress}
                       applicantPhone={legalForm.applicantPhone}
+                      applicantRegency={legalForm.applicantRegency}
+                      applicantProvince={legalForm.applicantProvince}
+                      applicantCountry={legalForm.applicantCountry}
                       graduationYear={legalForm.graduationYear}
                       ijazahNumber={legalForm.ijazahNumber}
                       serviceType={legalForm.serviceType}
                       reason={legalForm.reason}
                       witnessName={legalForm.witnessName}
+                      witnessNik={legalForm.witnessNik}
                       witnessBirth={legalForm.witnessBirth}
                       witnessAddress={legalForm.witnessAddress}
                       witnessPhone={legalForm.witnessPhone}
+                      witnessSchoolAndYear={legalForm.witnessSchoolAndYear}
                       issueDate={legalForm.issueDate}
                     />
                   )}
@@ -1758,9 +1999,13 @@ export default function PengelolaanIjazahPage() {
                       recordNumber={legalForm.recordNumber}
                       destructionDate={legalForm.issueDate}
                       ownerName={legalForm.applicantName}
+                      ownerBirth={legalForm.ownerBirth}
+                      ownerParentName={legalForm.ownerParentName}
+                      ownerNis={legalForm.ownerNis}
                       ownerNisn={legalForm.applicantNisn}
                       ijazahNumber={legalForm.ijazahNumber}
                       graduationYear={legalForm.graduationYear}
+                      academicYearName={legalForm.academicYearName || workspace.activeYear.name}
                       reason={legalForm.reason}
                       witness1Name={legalForm.witnessName}
                       witness2Name={legalForm.witness2Name}
@@ -2268,6 +2513,22 @@ export default function PengelolaanIjazahPage() {
             </AlertBox>
           )}
 
+          {editForm.nominationStatus === 'TERBIT' &&
+            (!editForm.ijazahNumber.trim() || !editForm.printDate) && (
+              <AlertBox variant="error" title="Syarat Status Ijazah Terbit Belum Terpenuhi">
+                Status Ijazah Terbit hanya dapat disimpan apabila{' '}
+                <strong>Nomor Ijazah Nasional (15 digit)</strong> dan{' '}
+                <strong>Tanggal Cetak Ijazah</strong> sudah terisi.
+              </AlertBox>
+            )}
+
+          {editForm.nominationStatus === 'TERBIT' && !editingRecord?.student.photoUrl && (
+            <AlertBox variant="warning" title="Peringatan Wajib Bubuhkan Pas Foto">
+              Murid belum memiliki pas foto 3x4. Sesuai Pedoman Bab II.F.2.c, pas foto wajib
+              dibubuhkan pada blanko Ijazah sebelum ditandatangani Kepala Sekolah.
+            </AlertBox>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Nomor SK Kelulusan"
@@ -2324,6 +2585,7 @@ export default function PengelolaanIjazahPage() {
               type="date"
               value={editForm.sklDate}
               onChange={(e) => setEditForm((p) => ({ ...p, sklDate: e.target.value }))}
+              hint="Umumnya sama dengan Tanggal Kelulusan"
             />
             <Input
               label="Nomor Transkrip Nilai"
@@ -2336,6 +2598,78 @@ export default function PengelolaanIjazahPage() {
               value={editForm.transkripDate}
               onChange={(e) => setEditForm((p) => ({ ...p, transkripDate: e.target.value }))}
             />
+          </div>
+
+          {editForm.sklDate &&
+            editForm.graduationDate &&
+            editForm.sklDate !== editForm.graduationDate && (
+              <AlertBox variant="warning" title="Peringatan Kesesuaian Tanggal SKL">
+                Tanggal SKL harus sama dengan tanggal penetapan kelulusan sesuai Pedoman Bab
+                II.D.2.g.
+              </AlertBox>
+            )}
+
+          <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3.5 space-y-3">
+            <div>
+              <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                Pencetakan &amp; Pengesahan Ijazah
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Catat tanggal pengunduhan format dari sistem Kementerian, pencetakan fisik, serta
+                pembubuhan foto dan tanda tangan + stempel.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <Input
+                label="Tanggal Unduh Format"
+                type="date"
+                value={editForm.formatDownloadDate}
+                onChange={(e) =>
+                  setEditForm((p) => ({ ...p, formatDownloadDate: e.target.value }))
+                }
+              />
+              <Input
+                label="Tanggal Cetak Ijazah"
+                type="date"
+                value={editForm.printDate}
+                onChange={(e) => setEditForm((p) => ({ ...p, printDate: e.target.value }))}
+                hint="Wajib diisi sebelum status Terbit."
+              />
+              <Input
+                label="Tanggal TTD &amp; Stempel"
+                type="date"
+                value={editForm.signedDate}
+                onChange={(e) => setEditForm((p) => ({ ...p, signedDate: e.target.value }))}
+              />
+            </div>
+            <div className="flex flex-wrap gap-5 pt-1 text-xs">
+              <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={editForm.photoAffixed}
+                  onChange={(e) =>
+                    setEditForm((p) => ({ ...p, photoAffixed: e.target.checked }))
+                  }
+                  className="rounded border-slate-300"
+                />
+                <span>Foto sudah dibubuhkan</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-slate-700 dark:text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editForm.signedDate)}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setEditForm((p) => ({
+                      ...p,
+                      signedDate: checked ? p.signedDate || todayIso : '',
+                    }));
+                  }}
+                  className="rounded border-slate-300"
+                />
+                <span>Sudah ditandatangani + stempel</span>
+              </label>
+            </div>
           </div>
 
           <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3.5 space-y-3">

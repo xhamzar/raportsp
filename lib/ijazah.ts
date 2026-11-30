@@ -97,7 +97,6 @@ export const SERVICE_TYPE_META: Record<
     shortDesc: 'Pembetulan penulisan atau kesalahan data setelah Ijazah diterbitkan melalui sistem Ijazah elektronik.',
     requiredChecklist: [
       'Ijazah asli yang terdapat kesalahan penulisan',
-      'Surat Keterangan Catatan Kepolisian (SKCK/Surat Keterangan Kehilangan jika relevan)',
       'SPTJM bermeterai Rp10.000 dari pemohon / satuan pendidikan',
       'Berita Acara Pemusnahan Ijazah sebelumnya (Lampiran BAB IV)',
       'Dokumen pendukung identitas sah (Akta Kelahiran / KK / KTP)',
@@ -120,6 +119,7 @@ export const SERVICE_TYPE_META: Record<
     requiredChecklist: [
       'Ijazah asli sebelum Tahun Ajaran 2024/2025',
       'Dokumen dasar pembuktian (Akta Kelahiran, KK, atau Buku Induk)',
+      'Salinan sah penetapan pengadilan (bila ada perubahan nama di KTP/KK)',
       'SPTJM pemohon bermeterai Rp10.000',
     ],
   },
@@ -128,6 +128,9 @@ export const SERVICE_TYPE_META: Record<
     shortDesc: 'Penerbitan Surat Keterangan Pengganti Ijazah yang hilang/rusak bagi lulusan sebelum TA 2024/2025.',
     requiredChecklist: [
       'Surat Keterangan Kehilangan dari Kepolisian atau Ijazah rusak asli',
+      'Akta Kelahiran pemohon',
+      'KTP / Kartu Keluarga pemohon',
+      'Salinan sah penetapan pengadilan (bila ada perubahan nama di KTP/KK)',
       'Surat Pernyataan Saksi (minimal 2 saksi teman seangkatan) bermeterai Rp10.000',
       'SPTJM pemohon bermeterai Rp10.000',
       'Bukti arsip nilai / Buku Induk / Daftar Kumpulan Nilai (DKN)',
@@ -139,6 +142,9 @@ export const SERVICE_TYPE_META: Record<
     requiredChecklist: [
       'Ijazah dan/atau Transkrip Nilai asli ditunjukkan ke petugas verifikasi',
       'Fotokopi dokumen yang jelas dan terbaca (maksimal sesuai ketentuan sekolah)',
+      'Akta Kelahiran pemohon',
+      'KTP / Kartu Keluarga pemohon',
+      'Salinan sah penetapan pengadilan (bila ada perubahan nama di KTP/KK)',
     ],
   },
   PEMUSNAHAN: {
@@ -717,6 +723,9 @@ export const graduationRecordUpdateSchema = z.object({
     .enum(['BELUM_DIUNGGAH', 'MENUNGGU_PERSETUJUAN', 'DISETUJUI', 'DITOLAK'])
     .optional(),
   sptjmDate: z.string().trim().max(20).optional(),
+  formatDownloadDate: z.string().trim().max(20).optional(),
+  printDate: z.string().trim().max(20).optional(),
+  signedDate: z.string().trim().max(20).optional(),
   ijazahNumber: z.string().trim().max(32).optional(),
   skKelulusanNumber: z.string().trim().max(100).optional(),
   graduationDate: z.string().trim().max(20).optional(),

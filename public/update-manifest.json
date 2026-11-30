@@ -1,30 +1,34 @@
 {
   "appName": "SEKOLAHKITA",
-  "version": "1.1.1",
-  "buildNumber": "20261130.111",
+  "version": "1.1.2",
+  "buildNumber": "20261130.112",
   "releaseStatus": "Stable",
   "releaseDate": "2026-11-30",
-  "summary": "Pembaruan patch v1.1.1 menegakkan aturan Pedoman Pengelolaan Ijazah Kemendikdasmen 2025 pada status TERBIT/DNT, pelacakan SPTJM Dinas, batas 14 hari kerja DNT, info unduh format +3 hari, nilai kosong Transkrip, sekolah induk, sinkronisasi perbaikan nomor, serta checklist BAB IV.",
+  "summary": "Pembaruan patch v1.1.2 melengkapi pelacakan pencetakan & pengesahan ijazah (format Kementerian), toggle cetak tanpa pindaian TTD/stempel + peringatan TTE, validasi tanggal SKL & pas foto TERBIT, pembuka SKL menginduk, kelengkapan NIK/Berita Acara Pemusnahan, serta pembaruan checklist BAB IV.",
   "downloadUrl": "",
   "releaseNotesUrl": "",
   "changes": {
     "added": [
-      "Pelacakan status & tanggal persetujuan SPTJM Kepala Sekolah sebelum penetapan DNT beserta tombol persetujuan Dinas pada tab cetak SPTJM.",
-      "Info tanggal Unduh Format Ijazah Paling Cepat (+3 hari) pada tab nominasi beserta peringatan terbit dini.",
-      "Riwayat perubahan nomor Ijazah (lama → baru) pada tabel nominasi dan daftar layanan BAB IV."
+      "Pelacakan tanggal unduh format, cetak ijazah, dan tanda tangan + stempel pada modal edit nominasi serta catatan format cetak dari sistem Kementerian.",
+      "Toggle cetak tanpa gambar tanda tangan/stempel pada tab SKL & Transkrip beserta peringatan keabsahan pindaian vs TTE tersertifikasi.",
+      "Kelengkapan NIK pemohon & saksi, sekolah asal saksi, negara/wilayah SPTJM pemohon, serta TTL, Orang Tua/Wali, NIS, dan Tahun Ajaran pada Berita Acara Pemusnahan.",
+      "Peringatan pas foto belum diunggah pada tabel nominasi dan peringatan keras saat menetapkan status TERBIT tanpa pas foto."
     ],
     "changed": [
-      "Mata pelajaran tanpa nilai sumatif disimpan sebagai null dan dirender '-' alih-alih 0.",
-      "Opsi status SELESAI pada modal layanan BAB IV dinonaktifkan hingga seluruh syarat checklist terpenuhi."
+      "Status TERBIT kini mewajibkan Nomor Ijazah 15 digit dan Tanggal Cetak Ijazah terisi.",
+      "Kalimat pembuka SKL untuk sekolah menginduk kini merujuk Kepala Sekolah Induk dan satuan pendidikan asal peserta didik.",
+      "Checklist layanan SURAT_PENGGANTI, LEGALISIR, dan RALAT_PRA_2024 diperbarui dengan Akta Kelahiran, KTP/KK, dan penetapan pengadilan."
     ],
     "fixed": [
-      "Penolakan status TERBIT & impor massal nomor Ijazah bagi murid residu DNS atau bernilai mapel kosong.",
-      "Penegakan batas DNT maksimal 14 hari kerja, peringatan penyimpangan tanggal kelulusan resmi, dan sinkronisasi nomor baru hasil perbaikan ke data nominasi.",
-      "Validasi kelengkapan data Sekolah Induk dan penanda DATA INDUK BELUM LENGKAP pada lembar cetak."
+      "Peringatan keras apabila Tanggal SKL berbeda dengan Tanggal Kelulusan sesuai Pedoman Bab II.D.2.g.",
+      "Penambahan catatan draf SPTJM di bawah tombol cetak dokumen legal."
     ],
-    "removed": [],
+    "removed": [
+      "Penghapusan pembuatan foto sampel otomatis pada seeder demo Pengelolaan Ijazah.",
+      "Penghapusan butir SKCK dari checklist layanan PERBAIKAN."
+    ],
     "security": [
-      "Penegakan prasyarat Pedoman 2025 di layanan server sebelum perubahan status nominasi maupun penyelesaian layanan BAB IV."
+      "Penguatan pelacakan cetak/pengesahan ijazah dan transparansi tanda tangan pindaian vs TTE tersertifikasi."
     ]
   }
 }
