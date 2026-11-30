@@ -1,27 +1,30 @@
 {
   "appName": "SEKOLAHKITA",
-  "version": "1.1.0",
-  "buildNumber": "20261130.110",
+  "version": "1.1.1",
+  "buildNumber": "20261130.111",
   "releaseStatus": "Stable",
   "releaseDate": "2026-11-30",
-  "summary": "Pembaruan minor v1.1.0 menghadirkan sistem Update Checker dengan alur update aman berbasis cadangan SQLite otomatis, serta modul khusus Pengelolaan Ijazah Pedoman Kemendikdasmen 2025 lengkap dengan contoh data kelas akhir.",
+  "summary": "Pembaruan patch v1.1.1 menegakkan aturan Pedoman Pengelolaan Ijazah Kemendikdasmen 2025 pada status TERBIT/DNT, pelacakan SPTJM Dinas, batas 14 hari kerja DNT, info unduh format +3 hari, nilai kosong Transkrip, sekolah induk, sinkronisasi perbaikan nomor, serta checklist BAB IV.",
   "downloadUrl": "",
   "releaseNotesUrl": "",
   "changes": {
     "added": [
-      "Sistem Update Checker khusus Admin dengan dukungan URL manifest JSON, GitHub Releases, dan fallback manifest lokal.",
-      "Alur update aman (Safe Update Flow) dengan cadangan SQLite ber-checksum SHA-256 otomatis dan fitur rollback.",
-      "Menu khusus Pengelolaan Ijazah (/ijazah) sesuai Pedoman 2025 lengkap dengan validator 15 digit, cetak SKL, Transkrip 2 desimal, SPTJM, Berita Acara, layanan BAB IV, dan contoh data Kelas 6 A."
+      "Pelacakan status & tanggal persetujuan SPTJM Kepala Sekolah sebelum penetapan DNT beserta tombol persetujuan Dinas pada tab cetak SPTJM.",
+      "Info tanggal Unduh Format Ijazah Paling Cepat (+3 hari) pada tab nominasi beserta peringatan terbit dini.",
+      "Riwayat perubahan nomor Ijazah (lama → baru) pada tabel nominasi dan daftar layanan BAB IV."
     ],
     "changed": [
-      "Integrasi menu Cetak (/cetak) dan panduan tutorial interaktif dengan pusat Pengelolaan Ijazah 2025."
+      "Mata pelajaran tanpa nilai sumatif disimpan sebagai null dan dirender '-' alih-alih 0.",
+      "Opsi status SELESAI pada modal layanan BAB IV dinonaktifkan hingga seluruh syarat checklist terpenuhi."
     ],
     "fixed": [
-      "Pembulatan tepat 2 desimal half-up pada Transkrip Nilai serta sinkronisasi contoh data tanpa menimpa data aktif sekolah."
+      "Penolakan status TERBIT & impor massal nomor Ijazah bagi murid residu DNS atau bernilai mapel kosong.",
+      "Penegakan batas DNT maksimal 14 hari kerja, peringatan penyimpangan tanggal kelulusan resmi, dan sinkronisasi nomor baru hasil perbaikan ke data nominasi.",
+      "Validasi kelengkapan data Sekolah Induk dan penanda DATA INDUK BELUM LENGKAP pada lembar cetak."
     ],
     "removed": [],
     "security": [
-      "Validasi HTTPS anti-SSRF pada sumber manifest remote serta penegakan hak akses Admin, modul rapor/administrasi, dan audit log."
+      "Penegakan prasyarat Pedoman 2025 di layanan server sebelum perubahan status nominasi maupun penyelesaian layanan BAB IV."
     ]
   }
 }

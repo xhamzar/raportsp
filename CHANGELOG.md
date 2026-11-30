@@ -4,6 +4,34 @@ Seluruh perubahan penting pada proyek **SEKOLAHKITA — Sistem Manajemen Sekolah
 
 Format penulisan mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan standar penomoran versi mengacu pada [Semantic Versioning 2.0.0](https://semver.org/lang/id/).
 
+## [1.1.1] — 2026-11-30 (`Stable` · Build `20261130.111`)
+
+Pembaruan *patch* yang menegakkan validasi aktif **Pedoman Pengelolaan Ijazah Kemendikdasmen 2025 (Permendikbudristek No. 58 Tahun 2024)** pada transisi status, jadwal kelulusan & DNT, pelacakan SPTJM, ketelitian nilai transkrip, sekolah induk, serta checklist layanan BAB IV.
+
+### Added
+- Pelacakan status persetujuan **SPTJM Kepala Sekolah** (`sptjm_status` dan `sptjm_date`) pada tabel `graduation_records` beserta migrasi `ensureTables()`, badge di tabel nominasi, kolom di modal edit, dan tombol **"Tandai sudah diunggah & disetujui Dinas"** pada tab cetak SPTJM.
+- Kartu informasi **"Unduh Format Ijazah Paling Cepat (+3 Hari)"** pada tab nominasi beserta peringatan otomatis apabila terdapat murid berstatus `TERBIT` sebelum tanggal tersebut tercapai.
+- Penanda riwayat perubahan nomor Ijazah (`lama → baru`) pada tabel nominasi dan daftar layanan BAB IV setelah layanan **Perbaikan** diselesaikan.
+
+### Changed
+- Mata pelajaran tanpa nilai sumatif kini tersimpan sebagai `null` dan ditampilkan sebagai `-` pada editor nilai maupun Transkrip Nilai cetak (tidak lagi diisi `0`).
+- Pada modal layanan BAB IV, opsi status **`SELESAI`** dinonaktifkan hingga seluruh syarat pada checklist berkas dicentang lengkap.
+
+### Fixed
+- Penolakan status `TERBIT` dan impor massal nomor Ijazah untuk murid yang masih **residu DNS** atau masih memiliki mata pelajaran bernilai kosong (`null`).
+- Penolakan penetapan status `DNT` apabila status SPTJM Kepala Sekolah belum **`DISETUJUI`**.
+- Penegakan batas maksimal **14 hari kerja** pada tanggal DNT setelah kelulusan serta peringatan keras apabila tanggal kelulusan menyimpang dari jadwal resmi jenjang.
+- Sinkronisasi otomatis nomor Ijazah baru hasil layanan **Perbaikan** (`SELESAI`) ke kolom `graduation_records.ijazah_number`.
+- Validasi kelengkapan data **Satuan Pendidikan Induk** (nama sekolah, NPSN, dan kepala sekolah induk) saat mode Menginduk aktif, serta tampilan **`DATA INDUK BELUM LENGKAP`** pada dokumen cetak jika belum lengkap.
+
+### Removed
+- *(Tidak ada komponen yang dihapus pada rilis ini.)*
+
+### Security
+- Penguatan validasi sisi server terhadap prasyarat residu, SPTJM, tanggal DNT, nilai transkrip, sekolah induk, dan kelengkapan checklist layanan BAB IV sebelum mutasi status final.
+
+---
+
 ## [1.1.0] — 2026-11-30 (`Stable` · Build `20261130.110`)
 
 Pembaruan minor yang menghadirkan sistem **Update Checker & Alur Update Aman** serta menu khusus **Pengelolaan Ijazah Pedoman 2025** lengkap dengan contoh data siswa kelas akhir.

@@ -33,9 +33,11 @@ import {
   parseGraduationYearFromAcademicYear,
   roundHalfUpTwoDecimals,
   SERVICE_TYPE_META,
+  SPTJM_STATUS_META,
   type IjazahNominationStatus,
   type IjazahServiceStatus,
   type IjazahServiceType,
+  type SptjmStatus,
   type TranscriptSubjectItem,
 } from '@/lib/ijazah';
 
@@ -124,7 +126,7 @@ async function buildDefaultTranscriptScoresForStudents(params: {
       const avg =
         vals.length > 0
           ? roundHalfUpTwoDecimals(vals.reduce((a, b) => a + b, 0) / vals.length)
-          : 0;
+          : null;
       return {
         subjectId: sub.id,
         code: sub.code,
@@ -272,6 +274,8 @@ export async function getIjazahWorkspaceData(
     return {
       ...row.record,
       nominationStatus: row.record.nominationStatus as IjazahNominationStatus,
+      sptjmStatus: (row.record.sptjmStatus || 'BELUM_DIUNGGAH') as SptjmStatus,
+      sptjmDate: row.record.sptjmDate || '',
       student: {
         ...row.student,
         photoUrl: row.student.photoPath
@@ -540,6 +544,8 @@ export async function updateGraduationRecord(
   input: {
     id: number;
     nominationStatus?: IjazahNominationStatus;
+    sptjmStatus?: SptjmStatus;
+    sptjmDate?: string;
     ijazahNumber?: string;
     skKelulusanNumber?: string;
     graduationDate?: string;
@@ -580,6 +586,29 @@ export async function updateGraduationRecord(
     .from(academicYears)
     .where(eq(academicYears.id, existing.academicYearId))
     .limit(1);
+  const [studentRow] = await db
+    .select()
+    .from(students)
+    .where(eq(students.id, existing.studentId))
+    .limit(1);
+
+  const yearSemesters = await db
+    .select({ id: semesters.id })
+    .from(semesters)
+    .where(eq(semesters.academicYearId, existing.academicYearId));
+  const semIds = yearSemesters.map((s) => s.id);
+  const holidayRows =
+    semIds.length > 0
+      ? await db
+          .select({
+            startDate: schoolCalendars.startDate,
+            endDate: schoolCalendars.endDate,
+            isHoliday: schoolCalendars.isHoliday,
+          })
+          .from(schoolCalendars)
+          .where(inArray(schoolCalendars.semesterId, semIds))
+      : [];
+  const holidayDates = expandHolidayDates(holidayRows);
   const gradYear = parseGraduationYearFromAcademicYear(activeYear?.name);
 
   let normalizedIjazah = existing.ijazahNumber || '';
@@ -619,7 +648,10 @@ export async function updateGraduationRecord(
   if (input.transkripScores) {
     const roundedItems = input.transkripScores.map((item) => ({
       ...item,
-      finalScore: roundHalfUpTwoDecimals(item.finalScore),
+      finalScore:
+        typeof item.finalScore === 'number' && Number.isFinite(item.finalScore)
+          ? roundHalfUpTwoDecimals(item.finalScore)
+          : null,
     }));
     nextScoresJson = JSON.stringify(roundedItems);
     nextAverage = computeTranscriptAverage(roundedItems);
@@ -641,11 +673,105 @@ export async function updateGraduationRecord(
     nextStatus = 'DISERAHKAN';
   }
 
+  const nextSptjmStatus = (
+    input.sptjmStatus ??
+    existing.sptjmStatus ??
+    'BELUM_DIUNGGAH'
+  ) as SptjmStatus;
+  const nextSptjmDate = (input.sptjmDate ?? existing.sptjmDate ?? '').trim();
+
+  // F2: Tolak penetapan DNT bila SPTJM Kepala Sekolah belum berstatus DISETUJUI
+  if (nextStatus === 'DNT' && nextSptjmStatus !== 'DISETUJUI') {
+    const sptjmLabel = SPTJM_STATUS_META[nextSptjmStatus]?.label || nextSptjmStatus;
+    throw new Error(
+      `VALIDATION: Penetapan status DNT ditolak — SPTJM Kepala Sekolah wajib berstatus Disetujui Dinas terlebih dahulu (status saat ini: ${sptjmLabel}).`
+    );
+  }
+
+  // F1 & F19: Status TERBIT / penetapan nomor Ijazah hanya untuk murid bebas residu dan nilai terisi lengkap
+  const dnsDiag = studentRow ? evaluateStudentDnsEligibility(studentRow) : null;
+  const isAssigningNewNumber =
+    Boolean(normalizedIjazah) && normalizedIjazah !== (existing.ijazahNumber || '');
+  if (nextStatus === 'TERBIT' || isAssigningNewNumber) {
+    if (!dnsDiag || !dnsDiag.eligibleForDns) {
+      const missingText = dnsDiag
+        ? dnsDiag.missingFields.join(', ')
+        : 'Data murid tidak ditemukan';
+      throw new Error(
+        `VALIDATION: Murid masih residu (${missingText}) — lengkapi data dulu sebelum menetapkan nomor ijazah.`
+      );
+    }
+  }
+
+  if (nextStatus === 'TERBIT') {
+    const effectiveScores = safeParseJson<TranscriptSubjectItem[]>(nextScoresJson, []);
+    const emptySubjects = effectiveScores
+      .filter((s) => typeof s.finalScore !== 'number' || !Number.isFinite(s.finalScore))
+      .map((s) => s.name);
+    if (effectiveScores.length === 0 || emptySubjects.length > 0) {
+      throw new Error(
+        `VALIDATION: Nilai mata pelajaran (${
+          emptySubjects.length > 0 ? emptySubjects.join(', ') : 'Transkrip'
+        }) masih kosong — lengkapi di modul asesmen atau editor nilai sebelum menerbitkan Ijazah.`
+      );
+    }
+  }
+
+  // F3: Validasi tanggal kelulusan resmi (simpan + peringatan keras) & batas DNT 14 hari kerja (tolak)
+  const officialGrad = calculateOfficialGraduationDate(school?.jenjang, gradYear, holidayDates);
+  const effectiveGradDate = (input.graduationDate ?? existing.graduationDate ?? '').trim();
+  const effectiveDntDate = (input.dntDate ?? existing.dntDate ?? '').trim();
+  const validationWarnings: string[] = [];
+
+  if (effectiveGradDate && effectiveGradDate !== officialGrad.date) {
+    validationWarnings.push(
+      `Tanggal kelulusan (${effectiveGradDate}) menyimpang dari tanggal resmi ${officialGrad.date} (${officialGrad.ruleLabel}); pastikan ada dasar perubahan.`
+    );
+  }
+
+  if (effectiveDntDate) {
+    if (effectiveGradDate && effectiveDntDate < effectiveGradDate) {
+      throw new Error(
+        `VALIDATION: Tanggal DNT (${effectiveDntDate}) tidak boleh lebih awal dari tanggal kelulusan (${effectiveGradDate}).`
+      );
+    }
+    const baseGradDate = effectiveGradDate || officialGrad.date;
+    const dntDeadline = calculateDntDeadline(baseGradDate, holidayDates);
+    if (dntDeadline && effectiveDntDate > dntDeadline) {
+      throw new Error(
+        `VALIDATION: Tanggal DNT (${effectiveDntDate}) melewati batas maksimal 14 hari kerja setelah kelulusan (${dntDeadline}).`
+      );
+    }
+  }
+
+  // F7: Wajib lengkapi data Sekolah Induk apabila status Menginduk aktif
+  const nextIsInduk = input.isNonAccreditedInduk ?? existing.isNonAccreditedInduk;
+  const nextIndukSchoolName = (input.indukSchoolName ?? existing.indukSchoolName ?? '').trim();
+  const nextIndukSchoolNpsn = (input.indukSchoolNpsn ?? existing.indukSchoolNpsn ?? '').trim();
+  const nextIndukPrincipalName = (
+    input.indukPrincipalName ??
+    existing.indukPrincipalName ??
+    ''
+  ).trim();
+  if (nextIsInduk) {
+    const missingInduk: string[] = [];
+    if (!nextIndukSchoolName) missingInduk.push('Nama Sekolah Induk');
+    if (!nextIndukSchoolNpsn) missingInduk.push('NPSN Sekolah Induk');
+    if (!nextIndukPrincipalName) missingInduk.push('Nama Kepala Sekolah Induk');
+    if (missingInduk.length > 0) {
+      throw new Error(
+        `VALIDATION: Data Satuan Pendidikan Induk wajib diisi lengkap (${missingInduk.join(', ')}).`
+      );
+    }
+  }
+
   const now = new Date().toISOString();
   const [updated] = await db
     .update(graduationRecords)
     .set({
       nominationStatus: nextStatus,
+      sptjmStatus: nextSptjmStatus,
+      sptjmDate: nextSptjmDate,
       ijazahNumber: normalizedIjazah,
       skKelulusanNumber: input.skKelulusanNumber ?? existing.skKelulusanNumber,
       graduationDate: input.graduationDate ?? existing.graduationDate,
@@ -654,10 +780,10 @@ export async function updateGraduationRecord(
       sklDate: input.sklDate ?? existing.sklDate,
       transkripNumber: input.transkripNumber ?? existing.transkripNumber,
       transkripDate: input.transkripDate ?? existing.transkripDate,
-      isNonAccreditedInduk: input.isNonAccreditedInduk ?? existing.isNonAccreditedInduk,
-      indukSchoolName: input.indukSchoolName ?? existing.indukSchoolName,
-      indukSchoolNpsn: input.indukSchoolNpsn ?? existing.indukSchoolNpsn,
-      indukPrincipalName: input.indukPrincipalName ?? existing.indukPrincipalName,
+      isNonAccreditedInduk: nextIsInduk,
+      indukSchoolName: nextIndukSchoolName,
+      indukSchoolNpsn: nextIndukSchoolNpsn,
+      indukPrincipalName: nextIndukPrincipalName,
       indukPrincipalNip: input.indukPrincipalNip ?? existing.indukPrincipalNip,
       transkripScoresJson: nextScoresJson,
       finalAverage: nextAverage,
@@ -676,10 +802,13 @@ export async function updateGraduationRecord(
     action: 'UPDATE_IJAZAH_RECORD',
     entityType: 'graduation_records',
     entityId: existing.id,
-    details: `Memperbarui status nominasi=${nextStatus}, nomor ijazah=${normalizedIjazah || '-'}`,
+    details: `Memperbarui status nominasi=${nextStatus}, sptjm=${nextSptjmStatus}, nomor ijazah=${normalizedIjazah || '-'}`,
   });
 
-  return updated;
+  return {
+    ...updated,
+    validationWarnings,
+  };
 }
 
 export async function importIjazahNumbers(
@@ -704,10 +833,18 @@ export async function importIjazahNumbers(
     .select({
       studentId: students.id,
       nisn: students.nisn,
+      nik: students.nik,
       fullName: students.fullName,
+      birthPlace: students.birthPlace,
+      birthDate: students.birthDate,
+      fatherName: students.fatherName,
+      motherName: students.motherName,
+      guardianName: students.guardianName,
+      photoPath: students.photoPath,
       recordId: graduationRecords.id,
       classId: graduationRecords.classId,
       nominationStatus: graduationRecords.nominationStatus,
+      transkripScoresJson: graduationRecords.transkripScoresJson,
     })
     .from(students)
     .leftJoin(
@@ -746,6 +883,33 @@ export async function importIjazahNumbers(
     if (!user.hasFullScope && !canTeacherAccessScope(user, stu.classId)) {
       skippedCount += 1;
       errors.push(`NISN ${entry.nisn} (${stu.fullName}): berada di luar cakupan rombel Anda.`);
+      continue;
+    }
+
+    // F1: Tolak murid yang masih residu DNS
+    const dnsDiag = evaluateStudentDnsEligibility(stu);
+    if (!dnsDiag.eligibleForDns) {
+      skippedCount += 1;
+      errors.push(
+        `NISN ${entry.nisn} (${stu.fullName}): Murid masih residu (${dnsDiag.missingFields.join(
+          ', '
+        )}) — lengkapi data dulu sebelum menetapkan nomor ijazah.`
+      );
+      continue;
+    }
+
+    // F19: Tolak murid yang nilai mata pelajarannya masih kosong
+    const stuScores = safeParseJson<TranscriptSubjectItem[]>(stu.transkripScoresJson, []);
+    const emptySubjects = stuScores
+      .filter((s) => typeof s.finalScore !== 'number' || !Number.isFinite(s.finalScore))
+      .map((s) => s.name);
+    if (stuScores.length === 0 || emptySubjects.length > 0) {
+      skippedCount += 1;
+      errors.push(
+        `NISN ${entry.nisn} (${stu.fullName}): Nilai mata pelajaran (${
+          emptySubjects.length > 0 ? emptySubjects.join(', ') : 'Transkrip'
+        }) masih kosong — lengkapi nilai sebelum menetapkan nomor ijazah.`
+      );
       continue;
     }
 
@@ -924,17 +1088,91 @@ export async function updateIjazahServiceRequest(
     }
   }
 
+  const nextStatus = (input.status ?? existing.status) as IjazahServiceStatus;
+  const parsedChecklist = input.checklist
+    ? input.checklist
+    : safeParseJson<Record<string, boolean>>(existing.checklistJson, {});
   const nextChecklistJson = input.checklist
     ? JSON.stringify(input.checklist)
     : existing.checklistJson;
 
+  // F8: Tolak penyelesaian (SELESAI) apabila checklist syarat layanan BAB IV belum lengkap
+  if (nextStatus === 'SELESAI') {
+    const requiredItems =
+      SERVICE_TYPE_META[existing.serviceType as IjazahServiceType]?.requiredChecklist || [];
+    const missingChecklist = requiredItems.filter((item) => !parsedChecklist[item]);
+    if (missingChecklist.length > 0) {
+      throw new Error(
+        `VALIDATION: Tidak dapat menyelesaikan layanan karena syarat berkas BAB IV belum lengkap: ${missingChecklist.join(
+          '; '
+        )}.`
+      );
+    }
+  }
+
   const now = new Date().toISOString();
+  let effectiveOldNumber = input.oldIjazahNumber ?? existing.oldIjazahNumber ?? '';
+  let replacementNote = '';
+
+  // F5: Jika PERBAIKAN berstatus SELESAI dan newIjazahNumber terisi, tulis nomor baru ke graduation_records
+  if (
+    nextStatus === 'SELESAI' &&
+    existing.serviceType === 'PERBAIKAN' &&
+    normalizedNew &&
+    existing.graduationRecordId
+  ) {
+    const [gradRec] = await db
+      .select()
+      .from(graduationRecords)
+      .where(eq(graduationRecords.id, existing.graduationRecordId))
+      .limit(1);
+
+    if (gradRec) {
+      const duplicate = await db
+        .select({ id: graduationRecords.id })
+        .from(graduationRecords)
+        .where(
+          and(
+            eq(graduationRecords.ijazahNumber, normalizedNew),
+            ne(graduationRecords.id, gradRec.id)
+          )
+        )
+        .limit(1);
+
+      if (duplicate.length > 0) {
+        throw new Error(
+          `VALIDATION: Nomor Ijazah baru ${normalizedNew} sudah digunakan pada data nominasi murid lain.`
+        );
+      }
+
+      const previousNumber = (
+        effectiveOldNumber ||
+        gradRec.ijazahNumber ||
+        ''
+      ).trim();
+      if (!effectiveOldNumber && previousNumber) {
+        effectiveOldNumber = previousNumber;
+      }
+
+      await db
+        .update(graduationRecords)
+        .set({
+          ijazahNumber: normalizedNew,
+          updatedByUserId: user.id,
+          updatedAt: now,
+        })
+        .where(eq(graduationRecords.id, gradRec.id));
+
+      replacementNote = ` | Pembaruan nomor Ijazah nominasi: ${previousNumber || '-'} → ${normalizedNew}`;
+    }
+  }
+
   const [updated] = await db
     .update(ijazahServiceRequests)
     .set({
-      status: input.status ?? existing.status,
+      status: nextStatus,
       newIjazahNumber: normalizedNew,
-      oldIjazahNumber: input.oldIjazahNumber ?? existing.oldIjazahNumber,
+      oldIjazahNumber: effectiveOldNumber,
       policeReportNumber: input.policeReportNumber ?? existing.policeReportNumber,
       witness1Name: input.witness1Name ?? existing.witness1Name,
       witness2Name: input.witness2Name ?? existing.witness2Name,
@@ -954,7 +1192,7 @@ export async function updateIjazahServiceRequest(
     action: 'UPDATE_IJAZAH_SERVICE',
     entityType: 'ijazah_service_requests',
     entityId: existing.id,
-    details: `Memperbarui layanan ijazah #${existing.id} (status=${updated.status})`,
+    details: `Memperbarui layanan ijazah #${existing.id} (status=${updated.status})${replacementNote}`,
   });
 
   return updated;

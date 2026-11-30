@@ -733,6 +733,8 @@ function ensureTables(sqlite: Database.Database) {
       sk_kelulusan_number TEXT DEFAULT '',
       graduation_date TEXT DEFAULT '',
       dnt_date TEXT DEFAULT '',
+      sptjm_status TEXT NOT NULL DEFAULT 'BELUM_DIUNGGAH',
+      sptjm_date TEXT DEFAULT '',
       ijazah_number TEXT DEFAULT '',
       skl_number TEXT DEFAULT '',
       skl_date TEXT DEFAULT '',
@@ -930,6 +932,29 @@ function ensureTables(sqlite: Database.Database) {
     sqlite.exec(
       "ALTER TABLE extracurricular_scores ADD COLUMN tp_scores_json TEXT NOT NULL DEFAULT '[]'"
     );
+  }
+
+  const gradCols = sqlite
+    .prepare('PRAGMA table_info(graduation_records)')
+    .all() as Array<{ name: string }>;
+  const existingGradCols = new Set(gradCols.map((c) => c.name));
+  let addedSptjmStatus = false;
+  if (!existingGradCols.has('sptjm_status')) {
+    sqlite.exec(
+      "ALTER TABLE graduation_records ADD COLUMN sptjm_status TEXT NOT NULL DEFAULT 'BELUM_DIUNGGAH'"
+    );
+    addedSptjmStatus = true;
+  }
+  if (!existingGradCols.has('sptjm_date')) {
+    sqlite.exec("ALTER TABLE graduation_records ADD COLUMN sptjm_date TEXT DEFAULT ''");
+  }
+  if (addedSptjmStatus) {
+    sqlite.exec(`
+      UPDATE graduation_records
+      SET sptjm_status = 'DISETUJUI',
+          sptjm_date = COALESCE(NULLIF(dnt_date, ''), graduation_date, '')
+      WHERE nomination_status IN ('DNT', 'TERBIT', 'DISERAHKAN')
+    `);
   }
 }
 

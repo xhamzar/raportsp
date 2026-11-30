@@ -67,11 +67,13 @@ import {
   PEDOMAN_SEVEN_STAGES,
   roundHalfUpTwoDecimals,
   SERVICE_TYPE_META,
+  SPTJM_STATUS_META,
   type DnsEligibilityResult,
   type IjazahNominationStatus,
   type IjazahNumberValidationResult,
   type IjazahServiceStatus,
   type IjazahServiceType,
+  type SptjmStatus,
   type TranscriptSubjectItem,
 } from '@/lib/ijazah';
 import { formatIndoDate } from '@/lib/utils';
@@ -91,6 +93,8 @@ interface WorkspaceRecord extends IjazahPrintRecord {
   academicYearId: number;
   classId: number | null;
   gradeLevel: number;
+  sptjmStatus: SptjmStatus;
+  sptjmDate?: string | null;
   handoverDate?: string | null;
   handoverRecipient?: string | null;
   notes?: string | null;
@@ -193,6 +197,8 @@ export default function PengelolaanIjazahPage() {
   const [editingRecord, setEditingRecord] = useState<WorkspaceRecord | null>(null);
   const [editForm, setEditForm] = useState({
     nominationStatus: 'DNS' as IjazahNominationStatus,
+    sptjmStatus: 'BELUM_DIUNGGAH' as SptjmStatus,
+    sptjmDate: '',
     ijazahNumber: '',
     skKelulusanNumber: '',
     graduationDate: '',
@@ -211,6 +217,7 @@ export default function PengelolaanIjazahPage() {
     notes: '',
   });
   const [savingRecord, setSavingRecord] = useState<boolean>(false);
+  const [markingSptjmApproved, setMarkingSptjmApproved] = useState<boolean>(false);
 
   // Bulk import modal
   const [importOpen, setImportOpen] = useState<boolean>(false);
@@ -395,6 +402,8 @@ export default function PengelolaanIjazahPage() {
     setEditingRecord(rec);
     setEditForm({
       nominationStatus: rec.nominationStatus as IjazahNominationStatus,
+      sptjmStatus: (rec.sptjmStatus || 'BELUM_DIUNGGAH') as SptjmStatus,
+      sptjmDate: rec.sptjmDate || '',
       ijazahNumber: rec.ijazahNumber || '',
       skKelulusanNumber: rec.skKelulusanNumber || '',
       graduationDate: rec.graduationDate || workspace?.officialTimeline.graduationDate || '',
@@ -433,12 +442,57 @@ export default function PengelolaanIjazahPage() {
         return;
       }
       notify('success', `Data ijazah ${editingRecord.student.fullName} berhasil disimpan.`);
+      if (Array.isArray(json.record?.validationWarnings) && json.record.validationWarnings.length > 0) {
+        notify('info', json.record.validationWarnings[0]);
+      }
       setEditingRecord(null);
       await loadWorkspace();
     } catch {
       notify('error', 'Gagal menghubungi server.');
     } finally {
       setSavingRecord(false);
+    }
+  };
+
+  const handleMarkSptjmApproved = async () => {
+    if (!workspace) return;
+    const targets = workspace.records.filter(
+      (r) => r.nominationStatus !== 'DIBATALKAN' && r.sptjmStatus !== 'DISETUJUI'
+    );
+    if (targets.length === 0) {
+      notify('info', 'Seluruh kandidat aktif sudah berstatus SPTJM Disetujui Dinas.');
+      return;
+    }
+    setMarkingSptjmApproved(true);
+    const approvalDate = legalForm.dntDate || new Date().toISOString().slice(0, 10);
+    try {
+      let updatedCount = 0;
+      for (const rec of targets) {
+        const res = await fetch('/api/ijazah', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+          body: JSON.stringify({
+            id: rec.id,
+            sptjmStatus: 'DISETUJUI',
+            sptjmDate: approvalDate,
+          }),
+        });
+        if (!res.ok) {
+          const json = await res.json();
+          notify('error', json.error || `Gagal memperbarui SPTJM ${rec.student.fullName}.`);
+          return;
+        }
+        updatedCount += 1;
+      }
+      notify(
+        'success',
+        `SPTJM Kepala Sekolah untuk ${updatedCount} kandidat berhasil ditandai sudah diunggah & disetujui Dinas (${formatIndoDate(approvalDate)}).`
+      );
+      await loadWorkspace();
+    } catch {
+      notify('error', 'Gagal menghubungi server saat menandai persetujuan SPTJM.');
+    } finally {
+      setMarkingSptjmApproved(false);
     }
   };
 
@@ -449,6 +503,44 @@ export default function PengelolaanIjazahPage() {
       expectedYear: workspace?.graduationYear,
     });
   }, [editForm.ijazahNumber, workspace?.school.jenjang, workspace?.graduationYear]);
+
+  const editDntDeadline = useMemo(() => {
+    if (editForm.graduationDate) {
+      const calc = calculateDntDeadline(editForm.graduationDate);
+      if (calc) return calc;
+    }
+    return workspace?.officialTimeline.dntDeadline || '';
+  }, [editForm.graduationDate, workspace?.officialTimeline.dntDeadline]);
+
+  const isServiceChecklistComplete = useMemo(() => {
+    const required = SERVICE_TYPE_META[serviceForm.serviceType]?.requiredChecklist || [];
+    return required.every((item) => Boolean(serviceForm.checklist[item]));
+  }, [serviceForm.serviceType, serviceForm.checklist]);
+
+  const perbaikanHistoryByRecordId = useMemo(() => {
+    const map = new Map<number, WorkspaceServiceRequest[]>();
+    for (const srv of workspace?.serviceRequests || []) {
+      if (
+        srv.graduationRecordId &&
+        srv.serviceType === 'PERBAIKAN' &&
+        srv.oldIjazahNumber &&
+        srv.newIjazahNumber
+      ) {
+        const list = map.get(srv.graduationRecordId) || [];
+        list.push(srv);
+        map.set(srv.graduationRecordId, list);
+      }
+    }
+    return map;
+  }, [workspace?.serviceRequests]);
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const earliestDownloadDate = workspace?.officialTimeline.earliestDownloadDate;
+  const hasEarlyTerbitWarning = Boolean(
+    earliestDownloadDate &&
+      todayIso < earliestDownloadDate &&
+      workspace?.records.some((r) => r.nominationStatus === 'TERBIT')
+  );
 
   const liveValidatorResult = useMemo(
     () =>
@@ -509,7 +601,10 @@ export default function PengelolaanIjazahPage() {
     try {
       const cleaned = scoreDrafts.map((item) => ({
         ...item,
-        finalScore: roundHalfUpTwoDecimals(Number(item.finalScore) || 0),
+        finalScore:
+          typeof item.finalScore === 'number' && Number.isFinite(item.finalScore)
+            ? roundHalfUpTwoDecimals(item.finalScore)
+            : null,
       }));
       const res = await fetch('/api/ijazah', {
         method: 'PUT',
@@ -963,6 +1058,51 @@ export default function PengelolaanIjazahPage() {
             {/* ============================================================== */}
             {activeTab === 'nominasi' && (
               <div className="space-y-4">
+                {/* F4: Ringkasan Linimasa Resmi & Aturan Unduh Format +3 Hari */}
+                <div className="bg-white dark:bg-[#111C2E] border border-slate-200 dark:border-slate-800 rounded-lg p-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3 bg-slate-50/70 dark:bg-slate-900/30">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Tanggal Kelulusan Resmi
+                    </p>
+                    <p className="font-semibold text-slate-900 dark:text-white mt-0.5">
+                      {formatIndoDate(workspace.officialTimeline.graduationDate)}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {workspace.officialTimeline.ruleLabel}
+                    </p>
+                  </div>
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-md p-3 bg-slate-50/70 dark:bg-slate-900/30">
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Batas Penetapan DNT (+14 Hari Kerja)
+                    </p>
+                    <p className="font-semibold text-[#0F2942] dark:text-blue-400 mt-0.5">
+                      {formatIndoDate(workspace.officialTimeline.dntDeadline)}
+                    </p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      Wajib disertai SPTJM Kepala Sekolah Disetujui Dinas
+                    </p>
+                  </div>
+                  <div className="border border-emerald-200 dark:border-emerald-900/60 rounded-md p-3 bg-emerald-50/50 dark:bg-emerald-950/20">
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                      Unduh Format Ijazah Paling Cepat (+3 Hari)
+                    </p>
+                    <p className="font-semibold text-emerald-800 dark:text-emerald-300 mt-0.5">
+                      {formatIndoDate(workspace.officialTimeline.earliestDownloadDate)}
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
+                      Terhitung 3 hari setelah batas penetapan DNT
+                    </p>
+                  </div>
+                </div>
+
+                {hasEarlyTerbitWarning && (
+                  <AlertBox variant="warning" title="Peringatan Linimasa Unduh Format Ijazah (+3 Hari)">
+                    Format ijazah seharusnya baru bisa diunduh mulai{' '}
+                    <strong>{formatIndoDate(workspace.officialTimeline.earliestDownloadDate)}</strong>.
+                    Saat ini sudah ada murid berstatus Ijazah Terbit sebelum tanggal tersebut.
+                  </AlertBox>
+                )}
+
                 <div className="bg-white dark:bg-[#111C2E] border border-slate-200 dark:border-slate-800 rounded-lg p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5 flex-1">
                     <div className="relative flex-1 min-w-[210px] max-w-xs">
@@ -1043,8 +1183,8 @@ export default function PengelolaanIjazahPage() {
                             <th className="px-3 py-2.5 text-left w-10">No</th>
                             <th className="px-3 py-2.5 text-left">Murid &amp; Identitas</th>
                             <th className="px-3 py-2.5 text-left">Kelas</th>
-                            <th className="px-3 py-2.5 text-left">Kelengkapan DNS</th>
-                            <th className="px-3 py-2.5 text-left">Status</th>
+                            <th className="px-3 py-2.5 text-left">Kelengkapan DNS &amp; Nilai</th>
+                            <th className="px-3 py-2.5 text-left">Status &amp; SPTJM</th>
                             <th className="px-3 py-2.5 text-left">Nomor Ijazah (15 Digit)</th>
                             <th className="px-3 py-2.5 text-right">Rata-Rata</th>
                             <th className="px-3 py-2.5 text-right col-action">Aksi</th>
@@ -1055,6 +1195,24 @@ export default function PengelolaanIjazahPage() {
                             const meta =
                               NOMINATION_STATUS_META[rec.nominationStatus as IjazahNominationStatus] ||
                               NOMINATION_STATUS_META.RESIDU;
+                            const sptjmMeta =
+                              SPTJM_STATUS_META[rec.sptjmStatus || 'BELUM_DIUNGGAH'] ||
+                              SPTJM_STATUS_META.BELUM_DIUNGGAH;
+                            const sptjmToneClass =
+                              sptjmMeta.tone === 'emerald'
+                                ? 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900'
+                                : sptjmMeta.tone === 'amber'
+                                  ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-900'
+                                  : sptjmMeta.tone === 'rose'
+                                    ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-900'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700';
+                            const emptySubjects = rec.transkripScores
+                              .filter(
+                                (s) => typeof s.finalScore !== 'number' || !Number.isFinite(s.finalScore)
+                              )
+                              .map((s) => s.name);
+                            const perbaikanList = perbaikanHistoryByRecordId.get(rec.id) || [];
+
                             return (
                               <tr key={rec.id}>
                                 <td className="px-3 py-2.5 tabular-nums text-slate-500">
@@ -1071,7 +1229,7 @@ export default function PengelolaanIjazahPage() {
                                 <td className="px-3 py-2.5 whitespace-nowrap">
                                   Kelas {rec.className}
                                 </td>
-                                <td className="px-3 py-2.5 max-w-[230px]">
+                                <td className="px-3 py-2.5 max-w-[250px] space-y-1">
                                   {rec.dnsDiagnostics.eligibleForDns ? (
                                     <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
                                       <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -1088,15 +1246,30 @@ export default function PengelolaanIjazahPage() {
                                       </p>
                                     </div>
                                   )}
+                                  {emptySubjects.length > 0 && (
+                                    <p className="text-[11px] leading-snug text-rose-700 dark:text-rose-300 font-medium">
+                                      Nilai {emptySubjects.join(', ')} belum ada — lengkapi di modul asesmen atau editor nilai
+                                    </p>
+                                  )}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap">
+                                <td className="px-3 py-2.5 whitespace-nowrap space-y-1">
                                   <span
-                                    className={`font-semibold ${
+                                    className={`block font-semibold ${
                                       NOMINATION_TONE_CLASSES[meta.tone] || ''
                                     }`}
                                   >
                                     {meta.label}
                                   </span>
+                                  <span
+                                    className={`inline-block px-1.5 py-0.5 text-[10px] font-medium rounded border ${sptjmToneClass}`}
+                                  >
+                                    SPTJM: {sptjmMeta.label}
+                                  </span>
+                                  {rec.sptjmDate && (
+                                    <span className="block text-[10px] text-slate-500">
+                                      Tgl SPTJM: {formatIndoDate(rec.sptjmDate)}
+                                    </span>
+                                  )}
                                   {rec.handoverDate && (
                                     <span className="block text-[11px] text-slate-500">
                                       Diserahkan {formatIndoDate(rec.handoverDate)}
@@ -1118,6 +1291,15 @@ export default function PengelolaanIjazahPage() {
                                           {rec.ijazahValidation?.satpenLabel}
                                         </p>
                                       )}
+                                      {perbaikanList.map((srv) => (
+                                        <p
+                                          key={srv.id}
+                                          className="text-[10px] font-mono text-indigo-700 dark:text-indigo-300 mt-0.5"
+                                        >
+                                          Riwayat: {formatIjazahNumberGrouped(srv.oldIjazahNumber) || srv.oldIjazahNumber} →{' '}
+                                          {formatIjazahNumberGrouped(srv.newIjazahNumber)}
+                                        </p>
+                                      ))}
                                     </div>
                                   ) : (
                                     <span className="text-slate-400">Belum ditetapkan</span>
@@ -1335,6 +1517,17 @@ export default function PengelolaanIjazahPage() {
                       </Select>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      {legalDocType === 'sptjm_sekolah' && workspace.permissions.canEdit && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          loading={markingSptjmApproved}
+                          onClick={handleMarkSptjmApproved}
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                          Tandai sudah diunggah &amp; disetujui Dinas
+                        </Button>
+                      )}
                       <Button variant="outline" size="sm" onClick={() => window.print()}>
                         <Printer className="w-3.5 h-3.5" />
                         Cetak
@@ -1656,18 +1849,34 @@ export default function PengelolaanIjazahPage() {
                                   </p>
                                 </td>
                                 <td className="px-3 py-2.5 font-mono tabular-nums">
-                                  {srv.oldIjazahNumber && (
-                                    <p className="text-slate-600 dark:text-slate-400">
-                                      Lama: {srv.oldIjazahNumber}
-                                    </p>
-                                  )}
-                                  {srv.newIjazahNumber && (
-                                    <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                                      Baru: {formatIjazahNumberGrouped(srv.newIjazahNumber)}
-                                    </p>
-                                  )}
-                                  {!srv.oldIjazahNumber && !srv.newIjazahNumber && (
-                                    <span className="text-slate-400">-</span>
+                                  {srv.oldIjazahNumber && srv.newIjazahNumber ? (
+                                    <div className="space-y-0.5">
+                                      <p className="text-slate-600 dark:text-slate-400">
+                                        Lama: {formatIjazahNumberGrouped(srv.oldIjazahNumber) || srv.oldIjazahNumber}
+                                      </p>
+                                      <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                        Baru: {formatIjazahNumberGrouped(srv.newIjazahNumber)}
+                                      </p>
+                                      <p className="text-[10px] text-indigo-700 dark:text-indigo-300">
+                                        Riwayat: {srv.oldIjazahNumber} → {srv.newIjazahNumber}
+                                      </p>
+                                    </div>
+                                  ) : (
+                                    <>
+                                      {srv.oldIjazahNumber && (
+                                        <p className="text-slate-600 dark:text-slate-400">
+                                          Lama: {srv.oldIjazahNumber}
+                                        </p>
+                                      )}
+                                      {srv.newIjazahNumber && (
+                                        <p className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                          Baru: {formatIjazahNumberGrouped(srv.newIjazahNumber)}
+                                        </p>
+                                      )}
+                                      {!srv.oldIjazahNumber && !srv.newIjazahNumber && (
+                                        <span className="text-slate-400">-</span>
+                                      )}
+                                    </>
                                   )}
                                 </td>
                                 <td className="px-3 py-2.5 whitespace-nowrap">
@@ -2026,6 +2235,39 @@ export default function PengelolaanIjazahPage() {
             <AlertBox variant="warning">{editIjazahValidation.warnings.join(' ')}</AlertBox>
           ) : null}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <Select
+              label="Status SPTJM Kepala Sekolah"
+              value={editForm.sptjmStatus}
+              onChange={(e) =>
+                setEditForm((p) => ({
+                  ...p,
+                  sptjmStatus: e.target.value as SptjmStatus,
+                }))
+              }
+            >
+              {(Object.keys(SPTJM_STATUS_META) as SptjmStatus[]).map((st) => (
+                <option key={st} value={st}>
+                  {SPTJM_STATUS_META[st].label}
+                </option>
+              ))}
+            </Select>
+            <Input
+              label="Tanggal Persetujuan SPTJM"
+              type="date"
+              value={editForm.sptjmDate}
+              onChange={(e) => setEditForm((p) => ({ ...p, sptjmDate: e.target.value }))}
+              hint="Diisi saat SPTJM diunggah dan disetujui Dinas."
+            />
+          </div>
+
+          {editForm.nominationStatus === 'DNT' && editForm.sptjmStatus !== 'DISETUJUI' && (
+            <AlertBox variant="error" title="SPTJM Belum Disetujui Dinas">
+              Status DNT hanya dapat disimpan apabila Status SPTJM Kepala Sekolah sudah berstatus{' '}
+              <strong>Disetujui Dinas</strong>.
+            </AlertBox>
+          )}
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <Input
               label="Nomor SK Kelulusan"
@@ -2037,14 +2279,39 @@ export default function PengelolaanIjazahPage() {
               type="date"
               value={editForm.graduationDate}
               onChange={(e) => setEditForm((p) => ({ ...p, graduationDate: e.target.value }))}
+              hint={
+                workspace?.officialTimeline.graduationDate
+                  ? `Resmi: ${formatIndoDate(workspace.officialTimeline.graduationDate)}`
+                  : undefined
+              }
             />
             <Input
               label="Tanggal DNT"
               type="date"
               value={editForm.dntDate}
               onChange={(e) => setEditForm((p) => ({ ...p, dntDate: e.target.value }))}
+              hint={
+                editDntDeadline
+                  ? `Maks. 14 hari kerja: ${formatIndoDate(editDntDeadline)}`
+                  : undefined
+              }
+              error={
+                editForm.dntDate && editDntDeadline && editForm.dntDate > editDntDeadline
+                  ? `Melewati batas 14 hari kerja (${formatIndoDate(editDntDeadline)}).`
+                  : undefined
+              }
             />
           </div>
+
+          {workspace?.officialTimeline.graduationDate &&
+            editForm.graduationDate &&
+            editForm.graduationDate !== workspace.officialTimeline.graduationDate && (
+              <AlertBox variant="warning" title="Peringatan Penyimpangan Tanggal Kelulusan">
+                Tanggal ini menyimpang dari tanggal resmi{' '}
+                <strong>{formatIndoDate(workspace.officialTimeline.graduationDate)}</strong> (
+                {workspace.officialTimeline.ruleLabel}); pastikan ada dasar perubahan.
+              </AlertBox>
+            )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
@@ -2079,32 +2346,42 @@ export default function PengelolaanIjazahPage() {
               description="Jika aktif, penandatangan SKL & Transkrip memakai Kepala Satuan Pendidikan Induk."
             />
             {editForm.isNonAccreditedInduk && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <Input
-                  label="Nama Satuan Pendidikan Induk"
-                  value={editForm.indukSchoolName}
-                  onChange={(e) => setEditForm((p) => ({ ...p, indukSchoolName: e.target.value }))}
-                />
-                <Input
-                  label="NPSN Sekolah Induk"
-                  value={editForm.indukSchoolNpsn}
-                  onChange={(e) => setEditForm((p) => ({ ...p, indukSchoolNpsn: e.target.value }))}
-                />
-                <Input
-                  label="Nama Kepala Sekolah Induk"
-                  value={editForm.indukPrincipalName}
-                  onChange={(e) =>
-                    setEditForm((p) => ({ ...p, indukPrincipalName: e.target.value }))
-                  }
-                />
-                <Input
-                  label="NIP Kepala Sekolah Induk (isi - jika non-ASN)"
-                  value={editForm.indukPrincipalNip}
-                  onChange={(e) =>
-                    setEditForm((p) => ({ ...p, indukPrincipalNip: e.target.value }))
-                  }
-                />
-              </div>
+              <>
+                {(!editForm.indukSchoolName.trim() ||
+                  !editForm.indukSchoolNpsn.trim() ||
+                  !editForm.indukPrincipalName.trim()) && (
+                  <AlertBox variant="error" title="Data Satuan Pendidikan Induk Belum Lengkap">
+                    Nama Satuan Pendidikan Induk, NPSN Sekolah Induk, dan Nama Kepala Sekolah Induk
+                    wajib diisi lengkap sebelum menyimpan atau mencetak dokumen.
+                  </AlertBox>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <Input
+                    label="Nama Satuan Pendidikan Induk"
+                    value={editForm.indukSchoolName}
+                    onChange={(e) => setEditForm((p) => ({ ...p, indukSchoolName: e.target.value }))}
+                  />
+                  <Input
+                    label="NPSN Sekolah Induk"
+                    value={editForm.indukSchoolNpsn}
+                    onChange={(e) => setEditForm((p) => ({ ...p, indukSchoolNpsn: e.target.value }))}
+                  />
+                  <Input
+                    label="Nama Kepala Sekolah Induk"
+                    value={editForm.indukPrincipalName}
+                    onChange={(e) =>
+                      setEditForm((p) => ({ ...p, indukPrincipalName: e.target.value }))
+                    }
+                  />
+                  <Input
+                    label="NIP Kepala Sekolah Induk (isi - jika non-ASN)"
+                    value={editForm.indukPrincipalNip}
+                    onChange={(e) =>
+                      setEditForm((p) => ({ ...p, indukPrincipalNip: e.target.value }))
+                    }
+                  />
+                </div>
+              </>
             )}
           </div>
 
@@ -2285,12 +2562,20 @@ export default function PengelolaanIjazahPage() {
                         step="0.001"
                         min={0}
                         max={100}
-                        value={item.finalScore}
+                        placeholder="-"
+                        value={item.finalScore ?? ''}
                         onChange={(e) => {
-                          const val = Number(e.target.value);
+                          const raw = e.target.value;
+                          if (raw.trim() === '') {
+                            setScoreDrafts((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, finalScore: null } : row))
+                            );
+                            return;
+                          }
+                          const val = Number(raw);
                           setScoreDrafts((prev) =>
                             prev.map((row, i) =>
-                              i === idx ? { ...row, finalScore: Number.isFinite(val) ? val : 0 } : row
+                              i === idx ? { ...row, finalScore: Number.isFinite(val) ? val : null } : row
                             )
                           );
                         }}
@@ -2399,19 +2684,30 @@ export default function PengelolaanIjazahPage() {
             </Select>
 
             {editingService && (
-              <Select
-                label="Status Proses"
-                value={serviceForm.status}
-                onChange={(e) =>
-                  setServiceForm((p) => ({ ...p, status: e.target.value as IjazahServiceStatus }))
-                }
-              >
-                {(Object.keys(SERVICE_STATUS_LABELS) as IjazahServiceStatus[]).map((st) => (
-                  <option key={st} value={st}>
-                    {SERVICE_STATUS_LABELS[st]}
-                  </option>
-                ))}
-              </Select>
+              <div>
+                <Select
+                  label="Status Proses"
+                  value={serviceForm.status}
+                  onChange={(e) =>
+                    setServiceForm((p) => ({ ...p, status: e.target.value as IjazahServiceStatus }))
+                  }
+                >
+                  {(Object.keys(SERVICE_STATUS_LABELS) as IjazahServiceStatus[]).map((st) => (
+                    <option
+                      key={st}
+                      value={st}
+                      disabled={st === 'SELESAI' && !isServiceChecklistComplete}
+                    >
+                      {SERVICE_STATUS_LABELS[st]}
+                    </option>
+                  ))}
+                </Select>
+                {!isServiceChecklistComplete && (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-300 mt-1">
+                    Opsi Selesai dinonaktifkan hingga seluruh syarat checklist BAB IV dicentang.
+                  </p>
+                )}
+              </div>
             )}
           </div>
 
@@ -2492,12 +2788,20 @@ export default function PengelolaanIjazahPage() {
                   <input
                     type="checkbox"
                     checked={Boolean(serviceForm.checklist[item])}
-                    onChange={(e) =>
-                      setServiceForm((p) => ({
-                        ...p,
-                        checklist: { ...p.checklist, [item]: e.target.checked },
-                      }))
-                    }
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setServiceForm((p) => {
+                        const nextChecklist = { ...p.checklist, [item]: checked };
+                        const nextComplete = SERVICE_TYPE_META[p.serviceType].requiredChecklist.every(
+                          (reqItem) => Boolean(nextChecklist[reqItem])
+                        );
+                        return {
+                          ...p,
+                          checklist: nextChecklist,
+                          status: !nextComplete && p.status === 'SELESAI' ? 'PROSES_DINAS' : p.status,
+                        };
+                      });
+                    }}
                     className="mt-0.5 rounded border-slate-300"
                   />
                   <span>{item}</span>

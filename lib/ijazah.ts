@@ -13,6 +13,12 @@ export type IjazahNominationStatus =
   | 'DISERAHKAN'
   | 'DIBATALKAN';
 
+export type SptjmStatus =
+  | 'BELUM_DIUNGGAH'
+  | 'MENUNGGU_PERSETUJUAN'
+  | 'DISETUJUI'
+  | 'DITOLAK';
+
 export type IjazahServiceType =
   | 'PERBAIKAN'
   | 'PENERBITAN_ULANG'
@@ -66,6 +72,16 @@ export const NOMINATION_STATUS_META: Record<
   TERBIT: { label: 'Ijazah Terbit', tone: 'emerald' },
   DISERAHKAN: { label: 'Sudah Diserahkan', tone: 'slate' },
   DIBATALKAN: { label: 'Tidak Lulus / Batal', tone: 'rose' },
+};
+
+export const SPTJM_STATUS_META: Record<
+  SptjmStatus,
+  { label: string; tone: 'slate' | 'amber' | 'emerald' | 'rose' }
+> = {
+  BELUM_DIUNGGAH: { label: 'Belum Diunggah', tone: 'slate' },
+  MENUNGGU_PERSETUJUAN: { label: 'Menunggu Persetujuan', tone: 'amber' },
+  DISETUJUI: { label: 'Disetujui Dinas', tone: 'emerald' },
+  DITOLAK: { label: 'Ditolak', tone: 'rose' },
 };
 
 export const SERVICE_TYPE_META: Record<
@@ -671,7 +687,7 @@ export interface TranscriptSubjectItem {
   code: string;
   name: string;
   category: string;
-  finalScore: number;
+  finalScore: number | null;
 }
 
 export const transcriptSubjectItemSchema = z.object({
@@ -679,7 +695,7 @@ export const transcriptSubjectItemSchema = z.object({
   code: z.string().trim().min(1).max(30),
   name: z.string().trim().min(1).max(160),
   category: z.string().trim().min(1).max(60).default('Wajib'),
-  finalScore: z.number().min(0, 'Nilai minimal 0').max(100, 'Nilai maksimal 100'),
+  finalScore: z.number().min(0, 'Nilai minimal 0').max(100, 'Nilai maksimal 100').nullable(),
 });
 
 export const graduationSyncSchema = z.object({
@@ -697,6 +713,10 @@ export const graduationRecordUpdateSchema = z.object({
   nominationStatus: z
     .enum(['RESIDU', 'DNS', 'LULUS', 'DNT', 'TERBIT', 'DISERAHKAN', 'DIBATALKAN'])
     .optional(),
+  sptjmStatus: z
+    .enum(['BELUM_DIUNGGAH', 'MENUNGGU_PERSETUJUAN', 'DISETUJUI', 'DITOLAK'])
+    .optional(),
+  sptjmDate: z.string().trim().max(20).optional(),
   ijazahNumber: z.string().trim().max(32).optional(),
   skKelulusanNumber: z.string().trim().max(100).optional(),
   graduationDate: z.string().trim().max(20).optional(),

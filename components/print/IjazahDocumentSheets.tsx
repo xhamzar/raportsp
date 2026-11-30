@@ -38,6 +38,8 @@ export interface IjazahPrintRecord {
   skKelulusanNumber?: string | null;
   graduationDate?: string | null;
   dntDate?: string | null;
+  sptjmStatus?: string | null;
+  sptjmDate?: string | null;
   ijazahNumber?: string | null;
   sklNumber?: string | null;
   sklDate?: string | null;
@@ -59,24 +61,38 @@ function sanitizePrincipalTitleForIjazah(): string {
 }
 
 function resolveSignerInfo(school: PrintSchoolInfo, record?: Partial<IjazahPrintRecord>) {
-  const useInduk = Boolean(record?.isNonAccreditedInduk && record?.indukPrincipalName?.trim());
-  const signerName = useInduk
-    ? (record?.indukPrincipalName || '').trim()
-    : school.principalName;
-  const rawNip = useInduk
-    ? (record?.indukPrincipalNip || '').trim()
-    : (school.principalNip || '').trim();
+  if (record?.isNonAccreditedInduk) {
+    const indukSchoolName = (record.indukSchoolName || '').trim();
+    const indukSchoolNpsn = (record.indukSchoolNpsn || '').trim();
+    const indukPrincipalName = (record.indukPrincipalName || '').trim();
+    const rawIndukNip = (record.indukPrincipalNip || '').trim();
+
+    if (!indukSchoolName || !indukSchoolNpsn || !indukPrincipalName) {
+      return {
+        useInduk: true,
+        signerName: 'DATA INDUK BELUM LENGKAP',
+        signerNip: '-',
+        signerTitle: 'DATA INDUK BELUM LENGKAP',
+      };
+    }
+
+    const signerNip = rawIndukNip && rawIndukNip !== '-' ? rawIndukNip : '-';
+    return {
+      useInduk: true,
+      signerName: indukPrincipalName,
+      signerNip,
+      signerTitle: `Kepala ${indukSchoolName}`,
+    };
+  }
+
+  const rawNip = (school.principalNip || '').trim();
   // Pedoman Bab II.F.2.d-e: ASN menulis NIP, non-ASN menulis "-"
   const signerNip = rawNip && rawNip !== '-' ? rawNip : '-';
-  const signerTitle = useInduk
-    ? `Kepala ${record?.indukSchoolName?.trim() || 'Satuan Pendidikan Induk'}`
-    : sanitizePrincipalTitleForIjazah();
-
   return {
-    useInduk,
-    signerName,
+    useInduk: false,
+    signerName: school.principalName,
     signerNip,
-    signerTitle,
+    signerTitle: sanitizePrincipalTitleForIjazah(),
   };
 }
 
@@ -481,6 +497,7 @@ export function SptjmIjazahPrintSheet({
   indukInfo?: {
     isNonAccreditedInduk: boolean;
     indukSchoolName?: string;
+    indukSchoolNpsn?: string;
     indukPrincipalName?: string;
     indukPrincipalNip?: string;
   };
