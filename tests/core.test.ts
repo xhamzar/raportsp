@@ -142,9 +142,30 @@ import {
   executeSafeUpdateFlow,
   isSystemUpdateAdmin,
   listUpdateLogs,
+  readLocalFallbackManifest,
   rollbackUpdateBackup,
   saveUpdateConfig,
 } from '../lib/server/services/update-service';
+import {
+  calculateDntDeadline,
+  calculateEarliestFormatDownloadDate,
+  calculateOfficialGraduationDate,
+  computeTranscriptAverage,
+  evaluateStudentDnsEligibility,
+  formatScoreTwoDecimals,
+  generateIjazahImportCsvTemplate,
+  parseAndValidateIjazahNumber,
+  parseIjazahBulkImportText,
+  roundHalfUpTwoDecimals,
+} from '../lib/ijazah';
+import {
+  createIjazahServiceRequest,
+  getIjazahWorkspaceData,
+  importIjazahNumbers,
+  syncGraduationCandidates,
+  updateGraduationRecord,
+  updateIjazahServiceRequest,
+} from '../lib/server/services/ijazah-service';
 import { resolveSafeBackupFile } from '../lib/server/services/backup-service';
 import { getDb, resetDbConnection } from '../lib/server/db';
 import {
@@ -158,6 +179,8 @@ import {
   dapodikSubjects,
   extracurriculars,
   extracurricularScores,
+  graduationRecords,
+  ijazahServiceRequests,
   keasramaanIndicators,
   rolePermissions,
   roles,
@@ -1643,12 +1666,18 @@ test('Sistem manajemen versi SemVer 2.0.0 terpusat, sinkronisasi package.json, c
   ) as { version: string };
 
   assert.equal(isValidSemVer(pkg.version), true);
+  assert.equal(pkg.version, '1.1.0');
   assert.equal(APP_VERSION_INFO.version, pkg.version);
   assert.equal(APP_VERSION_INFO.shortLabel, `v${pkg.version}`);
   assert.equal(APP_VERSION_INFO.autoUpdateEnabled, false);
   assert.ok(RELEASE_STATUSES.includes(APP_VERSION_INFO.releaseStatus));
   assert.ok(APP_VERSION_INFO.buildNumber.length > 0);
   assert.match(APP_VERSION_INFO.releaseDate, /^\d{4}-\d{2}-\d{2}$/);
+
+  const localManifest = readLocalFallbackManifest();
+  assert.equal(localManifest.version, APP_VERSION_INFO.version);
+  assert.equal(localManifest.buildNumber, APP_VERSION_INFO.buildNumber);
+  assert.equal(localManifest.releaseStatus, APP_VERSION_INFO.releaseStatus);
 
   assert.deepEqual(parseSemVer('1.0.0'), { major: 1, minor: 0, patch: 0, raw: '1.0.0' });
   assert.equal(isValidSemVer('v1.0.0'), false);
@@ -1662,7 +1691,7 @@ test('Sistem manajemen versi SemVer 2.0.0 terpusat, sinkronisasi package.json, c
   assert.equal(SEMVER_UPGRADE_RULES.length, 3);
 
   // Pastikan changelog terbaru sinkron dengan versi aktif & terurut menurun
-  assert.ok(CHANGELOG_ENTRIES.length >= 4);
+  assert.ok(CHANGELOG_ENTRIES.length >= 5);
   assert.equal(CHANGELOG_ENTRIES[0].version, APP_VERSION_INFO.version);
   assert.equal(CHANGELOG_ENTRIES[0].releaseStatus, APP_VERSION_INFO.releaseStatus);
   for (let i = 0; i < CHANGELOG_ENTRIES.length; i += 1) {
@@ -1888,5 +1917,246 @@ test('Update Checker: validasi SSRF, GitHub Releases, SemVer bump, fallback loka
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Logika Pedoman Ijazah 2025: validasi 15 digit, kalender kelulusan & DNT, dan pembulatan 2 desimal', () => {
+  // 1. Validasi Nomor Ijazah Nasional 15 digit resmi
+  const validSma = parseAndValidateIjazahNumber('131202500357349', {
+    expectedJenjang: 'SMA',
+    expectedYear: 2025,
+  });
+  assert.equal(validSma.valid, true);
+  assert.equal(validSma.countryCode, '1');
+  assert.equal(validSma.satpenCode, '31');
+  assert.equal(validSma.graduationYear, '2025');
+  assert.equal(validSma.sequenceNumber, '0035734');
+  assert.equal(validSma.checkDigit, '9');
+  assert.equal(validSma.errors.length, 0);
+  assert.equal(validSma.warnings.length, 0);
+
+  const validSdWithWarn = parseAndValidateIjazahNumber('1-11-2026-0001001-4', {
+    expectedJenjang: 'Sekolah Dasar (SD)',
+    expectedYear: 2027,
+  });
+  assert.equal(validSdWithWarn.valid, true);
+  assert.equal(validSdWithWarn.normalized, '111202600010014');
+  assert.equal(validSdWithWarn.warnings.length, 1);
+
+  const invalidLen = parseAndValidateIjazahNumber('11120270001001');
+  assert.equal(invalidLen.valid, false);
+  assert.ok(invalidLen.errors.some((e) => e.includes('15 digit')));
+
+  const invalidSatpen = parseAndValidateIjazahNumber('199202700010014');
+  assert.equal(invalidSatpen.valid, false);
+  assert.ok(invalidSatpen.errors.some((e) => e.includes('kode satuan pendidikan')));
+
+  // 2. Kalender Kelulusan Resmi, 14 hari kerja DNT, dan +3 hari unduh format
+  const gradSd2027 = calculateOfficialGraduationDate('Sekolah Dasar (SD)', 2027);
+  // 1 Juni 2027 adalah Selasa -> Senin pertama Juni 2027 = 2027-06-07
+  assert.equal(gradSd2027.date, '2027-06-07');
+  assert.equal(gradSd2027.shiftedFromHoliday, false);
+
+  const gradShifted = calculateOfficialGraduationDate(
+    'Sekolah Dasar (SD)',
+    2027,
+    new Set(['2027-06-07'])
+  );
+  assert.equal(gradShifted.date, '2027-06-08');
+  assert.equal(gradShifted.shiftedFromHoliday, true);
+
+  const dnt2027 = calculateDntDeadline('2027-06-07');
+  assert.equal(dnt2027, '2027-06-25'); // 14 hari kerja (Senin 7 Jun + 14 hari kerja = Jumat 25 Jun)
+  assert.equal(calculateEarliestFormatDownloadDate('2027-06-25'), '2027-06-28');
+
+  // 3. Pembulatan tepat 2 desimal half-up (Pedoman BAB III.B.4)
+  assert.equal(roundHalfUpTwoDecimals(72.495), 72.5);
+  assert.equal(formatScoreTwoDecimals(72.495), '72,50');
+  assert.equal(roundHalfUpTwoDecimals(85.754), 85.75);
+  assert.equal(formatScoreTwoDecimals(85.754), '85,75');
+  assert.equal(
+    computeTranscriptAverage([{ finalScore: 72.495 }, { finalScore: 85.754 }]),
+    79.13
+  );
+
+  // 4. Evaluasi Residu DNS dan Bulk CSV
+  const residuCheck = evaluateStudentDnsEligibility({
+    nisn: '0164002006',
+    nik: '',
+    fullName: 'Tania Salsabila',
+    birthPlace: 'Bogor',
+    birthDate: '2014-11-22',
+    fatherName: 'Darmawan Putra',
+    photoPath: '',
+  });
+  assert.equal(residuCheck.eligibleForDns, false);
+  assert.ok(residuCheck.missingFields.some((f) => f.includes('NIK')));
+  assert.ok(residuCheck.warnings.length >= 1);
+
+  const csvText = generateIjazahImportCsvTemplate([
+    {
+      nisn: '0164002003',
+      fullName: 'Prabu Santika',
+      className: '6 A',
+      ijazahNumber: '111202700010031',
+      sklNumber: '421.2/103/SKL/2027',
+    },
+  ]);
+  const parsedCsv = parseIjazahBulkImportText(csvText, {
+    expectedJenjang: 'Sekolah Dasar (SD)',
+    expectedYear: 2027,
+  });
+  assert.equal(parsedCsv.invalidLines.length, 0);
+  assert.equal(parsedCsv.rows.length, 1);
+  assert.equal(parsedCsv.rows[0].validation.valid, true);
+  assert.equal(parsedCsv.rows[0].ijazahNumber, '111202700010031');
+
+  assert.equal(resolveTutorialGuide('/ijazah').menuLabel, 'Pengelolaan Ijazah');
+});
+
+test('Seeding & layanan SQLite Pengelolaan Ijazah: 6 contoh status, pas foto, transkrip 2 desimal, Residu NIK, dan BAB IV', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sekolahkita-ijazah-'));
+  const prevPath = process.env.DATABASE_PATH;
+  process.env.DATABASE_PATH = path.join(tmpDir, 'ijazah.db');
+  resetDbConnection();
+  resetSeedFlag();
+
+  try {
+    await ensureSeeded();
+    // Verifikasi idempotensi ketika sync dijalankan ulang
+    resetSeedFlag();
+    await ensureSeeded();
+
+    const db = getDb();
+    const [adminUser] = await db.select().from(users).limit(1);
+    assert.ok(adminUser);
+
+    const adminActor: AuthenticatedUser = {
+      id: adminUser.id,
+      username: adminUser.username,
+      fullName: adminUser.fullName,
+      email: adminUser.email,
+      roleId: adminUser.roleId,
+      roleCode: 'SUPER_ADMIN',
+      roleName: 'Super Administrator',
+      isSystemRole: true,
+      teacherId: null,
+      isActive: true,
+      scopeMode: 'ALL',
+      hasFullScope: true,
+      permissions: ['rapor:read', 'rapor:create', 'rapor:update', 'rapor:delete', 'rapor:print'],
+      assignedClassIds: [],
+      assignedSubjectIds: [],
+      homeroomClassIds: [],
+    };
+
+    const workspace = await getIjazahWorkspaceData(adminActor);
+    assert.equal(workspace.records.length, 6);
+
+    const statuses = new Set(workspace.records.map((r) => r.nominationStatus));
+    for (const s of ['DISERAHKAN', 'TERBIT', 'DNT', 'LULUS', 'DNS', 'RESIDU'] as const) {
+      assert.equal(statuses.has(s), true, `Status sampel ${s} wajib tersedia`);
+    }
+
+    // Siswa Residu NIK (Tania Salsabila)
+    const tania = workspace.records.find((r) => r.student.nisn === '0164002006');
+    assert.ok(tania);
+    assert.equal(tania.nominationStatus, 'RESIDU');
+    assert.equal(tania.dnsDiagnostics.eligibleForDns, false);
+    assert.ok(tania.dnsDiagnostics.missingFields.some((m) => m.includes('NIK')));
+    assert.equal(tania.student.photoPath, '');
+
+    // Siswa sudah terbit/diserahkan memiliki NIK 16 digit, pas foto PNG lokal valid, dan transkrip 2 desimal
+    const naufal = workspace.records.find((r) => r.student.nisn === '0164002001');
+    assert.ok(naufal);
+    assert.equal(naufal.nominationStatus, 'DISERAHKAN');
+    assert.match(naufal.student.nik || '', /^\d{16}$/);
+    assert.ok(naufal.student.photoPath);
+    const loadedPhoto = readStudentPhotoFile(naufal.student.photoPath);
+    assert.ok(loadedPhoto);
+    assert.equal(loadedPhoto?.contentType, 'image/png');
+    assert.ok(naufal.transkripScores.length >= 6);
+    assert.ok(typeof naufal.finalAverage === 'number' && naufal.finalAverage > 70);
+    assert.equal(naufal.ijazahValidation?.valid, true);
+
+    // Contoh layanan pasca-terbit BAB IV (PERBAIKAN & LEGALISIR)
+    assert.equal(workspace.serviceRequests.length, 2);
+    const serviceTypes = new Set(workspace.serviceRequests.map((s) => s.serviceType));
+    assert.equal(serviceTypes.has('PERBAIKAN'), true);
+    assert.equal(serviceTypes.has('LEGALISIR'), true);
+
+    // Uji sinkronisasi kandidat tidak menimpa record yang sudah ada
+    const syncRes = await syncGraduationCandidates(adminActor, {
+      classId: workspace.graduatingClasses[0]?.id,
+    });
+    assert.equal(syncRes.createdCount, 0);
+
+    // Uji impor nomor 15 digit untuk Prabu Santika (DNT -> TERBIT) dan tolak duplikat
+    const importRes = await importIjazahNumbers(adminActor, [
+      {
+        nisn: '0164002003',
+        ijazahNumber: '111202700010030',
+        sklNumber: '421.2/103/SKL/2027',
+      },
+      {
+        nisn: '0164002004',
+        ijazahNumber: naufal.ijazahNumber ?? '', // duplikat milik Naufal -> harus ditolak
+      },
+    ]);
+    assert.equal(importRes.updatedCount, 1);
+    assert.equal(importRes.skippedCount, 1);
+
+    // Uji update manual & create/update layanan
+    const raisya = workspace.records.find((r) => r.student.nisn === '0164002004');
+    assert.ok(raisya);
+    const updatedRaisya = await updateGraduationRecord(adminActor, {
+      id: raisya.id,
+      skKelulusanNumber: '421.2/099/SK-LULUS/2027',
+      nominationStatus: 'DNT',
+    });
+    assert.equal(updatedRaisya.nominationStatus, 'DNT');
+
+    const newService = await createIjazahServiceRequest(adminActor, {
+      graduationRecordId: naufal.id,
+      studentId: naufal.student.id,
+      applicantName: naufal.student.fullName,
+      applicantNisn: naufal.student.nisn,
+      serviceType: 'PENERBITAN_ULANG',
+      oldIjazahNumber: naufal.ijazahNumber ?? '',
+      reason: 'Uji layanan penerbitan ulang ijazah hilang',
+      witness1Name: 'Saksi Satu',
+      witness2Name: 'Saksi Dua',
+    });
+    const updatedService = await updateIjazahServiceRequest(adminActor, {
+      id: newService.id,
+      status: 'VERIFIKASI',
+    });
+    assert.equal(updatedService.status, 'VERIFIKASI');
+
+    const gradRows = await db.select().from(graduationRecords);
+    const srvRows = await db.select().from(ijazahServiceRequests);
+    assert.equal(gradRows.length, 6);
+    assert.equal(srvRows.length, 3);
+
+    // Simulasikan database aktif lama (catatan Ijazah dihapus & nama Naufal diubah pengguna), lalu jalankan sync upgrade
+    await db.update(students).set({ fullName: 'Naufal Hakim Edit' }).where(eq(students.id, naufal.student.id));
+    await db.delete(ijazahServiceRequests);
+    await db.delete(graduationRecords);
+    resetSeedFlag();
+    await ensureSeeded();
+
+    const [editedNaufal] = await db.select().from(students).where(eq(students.id, naufal.student.id)).limit(1);
+    assert.equal(editedNaufal.fullName, 'Naufal Hakim Edit'); // Data lama tidak tertimpa
+    const reseededGradRows = await db.select().from(graduationRecords);
+    const reseededSrvRows = await db.select().from(ijazahServiceRequests);
+    assert.equal(reseededGradRows.length, 6);
+    assert.equal(reseededSrvRows.length, 2);
+  } finally {
+    resetDbConnection();
+    resetSeedFlag();
+    if (prevPath === undefined) delete process.env.DATABASE_PATH;
+    else process.env.DATABASE_PATH = prevPath;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 
 

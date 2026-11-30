@@ -30,7 +30,7 @@ Contoh: **`1.0.0`**
 
 Nomor versi aplikasi **tidak boleh** ditulis manual secara terpencar di komponen UI.
 
-1. **`package.json`** (`"version": "1.0.0"`) menjadi sumber resmi versi paket proyek.
+1. **`package.json`** (`"version": "1.1.0"`) menjadi sumber resmi versi paket proyek.
 2. **`lib/version.ts`** membaca langsung nilai versi dari `package.json`, memvalidasinya terhadap pola ketat `MAJOR.MINOR.PATCH`, lalu mengekspor objek terpusat `APP_VERSION_INFO` yang berisi:
    - `appName` & `appFullName` (tersinkronisasi dengan `metadata.json`)
    - `version` (dari `package.json`)
@@ -71,7 +71,7 @@ Setiap rilis pada `lib/changelog.ts` dan `CHANGELOG.md` mengelompokkan perubahan
 1. Tentukan jenis kenaikan versi (`PATCH`, `MINOR`, atau `MAJOR`) berdasarkan cakupan perubahan.
 2. Ubah field `"version"` pada `package.json`.
 3. Perbarui `buildNumber`, `releaseStatus`, dan `releaseDate` pada `lib/version.ts` (atau set `NEXT_PUBLIC_BUILD_NUMBER` saat proses build).
-4. Tambahkan entri rilis baru di urutan paling atas `CHANGELOG_ENTRIES` pada `lib/changelog.ts` dan di bagian atas `CHANGELOG.md`.
+4. Tambahkan entri rilis baru di urutan paling atas `CHANGELOG_ENTRIES` pada `lib/changelog.ts`, bagian atas `CHANGELOG.md`, serta perbarui `public/update-manifest.json` untuk fallback luring.
 5. Jalankan pengujian unit (`npm test`), pemeriksaan tipe & build (`npm run build`), serta linter (`npm run lint`) sebelum rilis disebarkan.
 
 ---

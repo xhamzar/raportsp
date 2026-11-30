@@ -965,3 +965,85 @@ export const appUpdateLogs = sqliteTable('app_update_logs', {
   actorName: text('actor_name').notNull(),
   createdAt: text('created_at').notNull(),
 });
+
+// ============================================================================
+// 8. PENGELOLAAN IJAZAH (PEDOMAN 2025)
+// ============================================================================
+
+export const graduationRecords = sqliteTable(
+  'graduation_records',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    studentId: integer('student_id')
+      .notNull()
+      .references(() => students.id, { onDelete: 'cascade' }),
+    academicYearId: integer('academic_year_id')
+      .notNull()
+      .references(() => academicYears.id, { onDelete: 'cascade' }),
+    classId: integer('class_id').references(() => classes.id, { onDelete: 'set null' }),
+    nominationStatus: text('nomination_status').notNull().default('RESIDU'), // RESIDU | DNS | LULUS | DNT | TERBIT | DISERAHKAN | DIBATALKAN
+    residueNotesJson: text('residue_notes_json').notNull().default('[]'),
+    skKelulusanNumber: text('sk_kelulusan_number').default(''),
+    graduationDate: text('graduation_date').default(''),
+    dntDate: text('dnt_date').default(''),
+    ijazahNumber: text('ijazah_number').default(''),
+    sklNumber: text('skl_number').default(''),
+    sklDate: text('skl_date').default(''),
+    transkripNumber: text('transkrip_number').default(''),
+    transkripDate: text('transkrip_date').default(''),
+    transkripScoresJson: text('transkrip_scores_json').notNull().default('[]'),
+    finalAverage: real('final_average'),
+    isNonAccreditedInduk: integer('is_non_accredited_induk', { mode: 'boolean' })
+      .notNull()
+      .default(false),
+    indukSchoolName: text('induk_school_name').default(''),
+    indukSchoolNpsn: text('induk_school_npsn').default(''),
+    indukPrincipalName: text('induk_principal_name').default(''),
+    indukPrincipalNip: text('induk_principal_nip').default(''),
+    handoverDate: text('handover_date').default(''),
+    handoverRecipient: text('handover_recipient').default(''),
+    notes: text('notes').default(''),
+    updatedByUserId: integer('updated_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('grad_stu_ay_idx').on(table.studentId, table.academicYearId),
+    index('grad_ijazah_num_idx').on(table.ijazahNumber),
+  ]
+);
+
+export const ijazahServiceRequests = sqliteTable(
+  'ijazah_service_requests',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    graduationRecordId: integer('graduation_record_id').references(() => graduationRecords.id, {
+      onDelete: 'set null',
+    }),
+    studentId: integer('student_id').references(() => students.id, { onDelete: 'set null' }),
+    applicantName: text('applicant_name').notNull(),
+    applicantNisn: text('applicant_nisn').default(''),
+    serviceType: text('service_type').notNull(), // PERBAIKAN | PENERBITAN_ULANG | RALAT_PRA_2024 | SURAT_PENGGANTI | LEGALISIR | PEMUSNAHAN
+    status: text('status').notNull().default('DIAJUKAN'), // DIAJUKAN | VERIFIKASI | PROSES_DINAS | SELESAI | DITOLAK
+    oldIjazahNumber: text('old_ijazah_number').default(''),
+    newIjazahNumber: text('new_ijazah_number').default(''),
+    reason: text('reason').notNull(),
+    witness1Name: text('witness_1_name').default(''),
+    witness2Name: text('witness_2_name').default(''),
+    policeReportNumber: text('police_report_number').default(''),
+    destructionRecordNumber: text('destruction_record_number').default(''),
+    destructionDate: text('destruction_date').default(''),
+    checklistJson: text('checklist_json').notNull().default('{}'),
+    notes: text('notes').default(''),
+    createdByUserId: integer('created_by_user_id').references(() => users.id, {
+      onDelete: 'set null',
+    }),
+    actorName: text('actor_name').notNull().default(''),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (table) => [index('ijazah_srv_status_idx').on(table.status)]
+);
+

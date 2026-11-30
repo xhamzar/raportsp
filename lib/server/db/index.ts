@@ -722,6 +722,63 @@ function ensureTables(sqlite: Database.Database) {
       actor_name TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS graduation_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+      academic_year_id INTEGER NOT NULL REFERENCES academic_years(id) ON DELETE CASCADE,
+      class_id INTEGER REFERENCES classes(id) ON DELETE SET NULL,
+      nomination_status TEXT NOT NULL DEFAULT 'RESIDU',
+      residue_notes_json TEXT NOT NULL DEFAULT '[]',
+      sk_kelulusan_number TEXT DEFAULT '',
+      graduation_date TEXT DEFAULT '',
+      dnt_date TEXT DEFAULT '',
+      ijazah_number TEXT DEFAULT '',
+      skl_number TEXT DEFAULT '',
+      skl_date TEXT DEFAULT '',
+      transkrip_number TEXT DEFAULT '',
+      transkrip_date TEXT DEFAULT '',
+      transkrip_scores_json TEXT NOT NULL DEFAULT '[]',
+      final_average REAL,
+      is_non_accredited_induk INTEGER NOT NULL DEFAULT 0,
+      induk_school_name TEXT DEFAULT '',
+      induk_school_npsn TEXT DEFAULT '',
+      induk_principal_name TEXT DEFAULT '',
+      induk_principal_nip TEXT DEFAULT '',
+      handover_date TEXT DEFAULT '',
+      handover_recipient TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      updated_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS grad_stu_ay_idx ON graduation_records(student_id, academic_year_id);
+    CREATE INDEX IF NOT EXISTS grad_ijazah_num_idx ON graduation_records(ijazah_number);
+
+    CREATE TABLE IF NOT EXISTS ijazah_service_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      graduation_record_id INTEGER REFERENCES graduation_records(id) ON DELETE SET NULL,
+      student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
+      applicant_name TEXT NOT NULL,
+      applicant_nisn TEXT DEFAULT '',
+      service_type TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'DIAJUKAN',
+      old_ijazah_number TEXT DEFAULT '',
+      new_ijazah_number TEXT DEFAULT '',
+      reason TEXT NOT NULL,
+      witness_1_name TEXT DEFAULT '',
+      witness_2_name TEXT DEFAULT '',
+      police_report_number TEXT DEFAULT '',
+      destruction_record_number TEXT DEFAULT '',
+      destruction_date TEXT DEFAULT '',
+      checklist_json TEXT NOT NULL DEFAULT '{}',
+      notes TEXT DEFAULT '',
+      created_by_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      actor_name TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS ijazah_srv_status_idx ON ijazah_service_requests(status);
   `);
 
   // Backward-compatible column migrations for existing databases

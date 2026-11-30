@@ -68,6 +68,36 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     releaseStatus: APP_VERSION_INFO.releaseStatus,
     releaseDate: APP_VERSION_INFO.releaseDate,
     summary:
+      'Pembaruan minor v1.1.0 menghadirkan sistem Update Checker dengan alur update aman berbasis cadangan SQLite otomatis, serta modul khusus Pengelolaan Ijazah Pedoman Kemendikdasmen 2025 lengkap dengan data contoh kelas akhir.',
+    changes: {
+      added: [
+        'Sistem Update Checker khusus Admin di Pengaturan, Tentang Aplikasi, serta penanda navbar untuk memeriksa pembaruan dari URL manifest JSON atau GitHub Releases dengan fallback manifest lokal.',
+        'Alur update aman (Safe Update Flow) yang otomatis membuat cadangan SQLite ber-checksum SHA-256 sebelum rollout beserta riwayat pembaruan dan fitur rollback satu klik.',
+        'Menu khusus Pengelolaan Ijazah (/ijazah) berbasis Pedoman 2025 mencakup alur 7 tahap, validasi residu DNS/DNT, penetapan kelulusan & batas 14 hari kerja DNT, validator & impor massal Nomor Ijazah Nasional 15 digit, dan pencetakan SKL, Transkrip Nilai 2 desimal (A4/F4), SPTJM bermeterai, Surat Saksi, serta Berita Acara Pemusnahan.',
+        'Modul Layanan Pasca-Terbit & Legalisir BAB IV (Perbaikan, Penerbitan Ulang, Ralat Pra-2024, Surat Pengganti, Legalisir, Pemusnahan) lengkap dengan daftar periksa berkas.',
+        'Contoh data otomatis kelas akhir (Kelas 6 A) meliputi 6 variasi status Ijazah termasuk satu siswa Residu NIK, pas foto 3×4 lokal, NIK 16 digit, skor Transkrip 2 desimal, dan contoh permohonan layanan BAB IV.',
+      ],
+      changed: [
+        'Menu Cetak (/cetak) dan panduan tutorial interaktif kini terhubung langsung ke pusat Pengelolaan Ijazah 2025.',
+        'Layanan foto murid diperluas dengan generator pas foto PNG 3×4 luring untuk kebutuhan data contoh sekolah.',
+      ],
+      fixed: [
+        'Penghindaran drift bilangan titik-mengambang (IEEE-754) pada pembulatan 2 desimal nilai Transkrip (misalnya 72,495 menjadi 72,50 dan 85,754 menjadi 85,75).',
+        'Pencegahan sinkronisasi kandidat Ijazah agar tidak menimpa data kelulusan atau nilai yang sudah diubah pengguna pada database aktif.',
+      ],
+      removed: [],
+      security: [
+        'Validasi HTTPS anti-SSRF dan pembatasan ukuran respons pada pemeriksaan manifest Update Checker serta pembatasan akses eksklusif Admin.',
+        'Penegakan izin modul rapor & administrasi beserta cakupan rombel serta pencatatan log audit pada seluruh aksi Pengelolaan Ijazah dan pembaruan aplikasi.',
+      ],
+    },
+  },
+  {
+    version: '1.0.0',
+    buildNumber: '20261129.100',
+    releaseStatus: 'Stable',
+    releaseDate: '2026-11-29',
+    summary:
       'Rilis stabil perdana SEKOLAHKITA dengan manajemen versi SemVer 2.0.0 terpusat, kop surat dinas Permendagri No. 1 Tahun 2023, serta pratinjau cetak rapor A4 berkinerja ringan.',
     changes: {
       added: [

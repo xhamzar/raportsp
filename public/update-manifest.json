@@ -1,27 +1,27 @@
 {
   "appName": "SEKOLAHKITA",
-  "version": "1.0.0",
-  "buildNumber": "20261129.100",
+  "version": "1.1.0",
+  "buildNumber": "20261130.110",
   "releaseStatus": "Stable",
-  "releaseDate": "2026-11-29",
-  "summary": "Rilis stabil perdana SEKOLAHKITA dengan manajemen versi SemVer 2.0.0 terpusat, kop surat dinas Permendagri No. 1 Tahun 2023, serta pratinjau cetak rapor A4 berkinerja ringan.",
+  "releaseDate": "2026-11-30",
+  "summary": "Pembaruan minor v1.1.0 menghadirkan sistem Update Checker dengan alur update aman berbasis cadangan SQLite otomatis, serta modul khusus Pengelolaan Ijazah Pedoman Kemendikdasmen 2025 lengkap dengan contoh data kelas akhir.",
   "downloadUrl": "",
   "releaseNotesUrl": "",
   "changes": {
     "added": [
-      "Sistem manajemen versi SemVer 2.0.0 terpusat yang tersinkronisasi dengan package.json.",
-      "Halaman Informasi Aplikasi (/tentang) dan Riwayat Pembaruan (/changelog).",
-      "Preset kop surat resmi Permendagri No. 1 Tahun 2023 beserta unggah terpisah Logo Daerah dan Logo Sekolah."
+      "Sistem Update Checker khusus Admin dengan dukungan URL manifest JSON, GitHub Releases, dan fallback manifest lokal.",
+      "Alur update aman (Safe Update Flow) dengan cadangan SQLite ber-checksum SHA-256 otomatis dan fitur rollback.",
+      "Menu khusus Pengelolaan Ijazah (/ijazah) sesuai Pedoman 2025 lengkap dengan validator 15 digit, cetak SKL, Transkrip 2 desimal, SPTJM, Berita Acara, layanan BAB IV, dan contoh data Kelas 6 A."
     ],
     "changed": [
-      "Menu Cetak (/cetak) diperbarui agar memuat 1 murid aktif terlebih dahulu dengan navigasi cepat dan cache tab."
+      "Integrasi menu Cetak (/cetak) dan panduan tutorial interaktif dengan pusat Pengelolaan Ijazah 2025."
     ],
     "fixed": [
-      "Optimasi beban rendering awal dokumen cetak dan perbaikan format baris alamat kop surat."
+      "Pembulatan tepat 2 desimal half-up pada Transkrip Nilai serta sinkronisasi contoh data tanpa menimpa data aktif sekolah."
     ],
     "removed": [],
     "security": [
-      "Validasi magic-bytes dan isolasi direktori aset lokal sekolah."
+      "Validasi HTTPS anti-SSRF pada sumber manifest remote serta penegakan hak akses Admin, modul rapor/administrasi, dan audit log."
     ]
   }
 }

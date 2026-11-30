@@ -675,6 +675,14 @@ function CetakInner() {
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {selectedClass ? `Kelas ${selectedClass.name}` : 'Semua Kelas'} ·{' '}
                 {activeSemester?.name || 'Semester Aktif'} · TA {activeYear?.name || '2026/2027'}
+                {(can('rapor', 'read') || can('administrasi', 'read')) && (
+                  <>
+                    {' · '}
+                    <Link href="/ijazah" className="text-[#1D4ED8] dark:text-blue-400 font-medium hover:underline">
+                      Kelola SKL, Transkrip &amp; Ijazah 2025
+                    </Link>
+                  </>
+                )}
               </p>
             </div>
             {effectiveDoc && (

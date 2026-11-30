@@ -1,4 +1,4 @@
-import { count } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull } from 'drizzle-orm';
 import { getDb, getDbPath } from './index';
 import {
   roles,
@@ -39,6 +39,8 @@ import {
   dapodikSubjects,
   keasramaanIndicators,
   keasramaanScores,
+  graduationRecords,
+  ijazahServiceRequests,
 } from './schema';
 import {
   ALL_ACTIONS,
@@ -48,7 +50,21 @@ import {
   ensurePermissionsCatalog,
   getDefaultRolePermissions,
 } from '../auth/rbac';
-import { eq, isNull } from 'drizzle-orm';
+import {
+  generateSampleStudentPhotoPng,
+  saveStudentPhotoFile,
+} from '../services/student-photo';
+import {
+  calculateDntDeadline,
+  calculateOfficialGraduationDate,
+  computeTranscriptAverage,
+  inferSatpenCodeFromJenjang,
+  parseGraduationYearFromAcademicYear,
+  roundHalfUpTwoDecimals,
+  SERVICE_TYPE_META,
+  type IjazahNominationStatus,
+  type TranscriptSubjectItem,
+} from '../../ijazah';
 
 const DAPODIK_SUBJECT_REF: Record<string, string> = {
   PABP: '100014000',
@@ -200,18 +216,568 @@ async function syncUpgradedSeedDefaults() {
       { id: '900010000', nama: 'Pendidikan Lingkungan dan Budaya Jakarta', eval: true },
     ];
     for (const r of refRows) {
-      await db
-        .insert(dapodikSubjects)
+        await db
+          .insert(dapodikSubjects)
+          .values({
+            mataPelajaranId: r.id,
+            nama: r.nama,
+            jurusanId: '',
+            pilihanSekolah: false,
+            pilihanEvaluasi: r.eval,
+            updatedAt: now,
+          })
+          .onConflictDoNothing();
+      }
+    }
+
+  await ensureIjazahSampleData();
+}
+
+function expandCalendarHolidays(
+  rows: Array<{ startDate: string; endDate: string; isHoliday: boolean }>
+): Set<string> {
+  const holidays = new Set<string>();
+  for (const row of rows) {
+    if (!row.isHoliday) continue;
+    const startMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(row.startDate || '');
+    const endMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(row.endDate || row.startDate || '');
+    if (!startMatch || !endMatch) continue;
+    const cursor = new Date(
+      Date.UTC(Number(startMatch[1]), Number(startMatch[2]) - 1, Number(startMatch[3]))
+    );
+    const end = new Date(
+      Date.UTC(Number(endMatch[1]), Number(endMatch[2]) - 1, Number(endMatch[3]))
+    );
+    let guard = 0;
+    while (cursor <= end && guard < 120) {
+      const y = cursor.getUTCFullYear();
+      const m = String(cursor.getUTCMonth() + 1).padStart(2, '0');
+      const d = String(cursor.getUTCDate()).padStart(2, '0');
+      holidays.add(`${y}-${m}-${d}`);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      guard += 1;
+    }
+  }
+  return holidays;
+}
+
+async function ensureIjazahSampleData() {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const [school] = await db.select().from(schools).limit(1);
+  if (!school) return;
+
+  let [activeYear] = await db
+    .select()
+    .from(academicYears)
+    .where(eq(academicYears.isActive, true))
+    .limit(1);
+  if (!activeYear) {
+    [activeYear] = await db.select().from(academicYears).limit(1);
+  }
+  if (!activeYear) return;
+
+  const yearSemesters = await db
+    .select()
+    .from(semesters)
+    .where(eq(semesters.academicYearId, activeYear.id));
+  const activeSemester =
+    yearSemesters.find((s) => s.isActive) ?? yearSemesters[0];
+  if (!activeSemester) return;
+
+  const allClasses = await db
+    .select()
+    .from(classes)
+    .orderBy(asc(classes.gradeLevel), asc(classes.id));
+  if (allClasses.length === 0) return;
+
+  const targetClass =
+    allClasses.find((c) => c.gradeLevel === 6) ?? allClasses[allClasses.length - 1];
+
+  const semIds = yearSemesters.map((s) => s.id);
+  const holidayRows =
+    semIds.length > 0
+      ? await db
+          .select({
+            startDate: schoolCalendars.startDate,
+            endDate: schoolCalendars.endDate,
+            isHoliday: schoolCalendars.isHoliday,
+          })
+          .from(schoolCalendars)
+          .where(inArray(schoolCalendars.semesterId, semIds))
+      : [];
+  const holidays = expandCalendarHolidays(holidayRows);
+
+  const gradYear = parseGraduationYearFromAcademicYear(activeYear.name);
+  const officialGrad = calculateOfficialGraduationDate(
+    school.jenjang,
+    gradYear,
+    holidays
+  );
+  const dntDate = calculateDntDeadline(officialGrad.date, holidays);
+  const satpenCode = inferSatpenCodeFromJenjang(school.jenjang).code;
+
+  const gradeSubjects = await db
+    .select()
+    .from(subjects)
+    .where(eq(subjects.gradeLevel, targetClass.gradeLevel))
+    .orderBy(asc(subjects.sortOrder), asc(subjects.id));
+
+  const sampleCandidates: Array<{
+    nisn: string;
+    nis: string;
+    dapodikId: string;
+    fullName: string;
+    gender: 'L' | 'P';
+    birthPlace: string;
+    birthDate: string;
+    nik: string;
+    address: string;
+    fatherName: string;
+    motherName: string;
+    parentPhone: string;
+    needsPhoto: boolean;
+    photoVariant: number;
+    status: IjazahNominationStatus;
+    ijazahNumber: string;
+    sklNumber: string;
+    transkripNumber: string;
+    handoverDate: string;
+    handoverRecipient: string;
+    scoreOffset: number;
+    notes: string;
+  }> = [
+    {
+      nisn: '0164002001',
+      nis: '242506001',
+      dapodikId: 'PD-20104567-6A-001',
+      fullName: 'Naufal Hakim',
+      gender: 'L',
+      birthPlace: 'Jakarta',
+      birthDate: '2014-05-10',
+      nik: '3171041005140001',
+      address: 'Jl. Cempaka Putih Barat No. 20',
+      fatherName: 'Orang Tua Naufal',
+      motherName: 'Ibu Naufal',
+      parentPhone: '081290006001',
+      needsPhoto: true,
+      photoVariant: 0,
+      status: 'DISERAHKAN',
+      ijazahNumber: `1${satpenCode}${gradYear}00010014`,
+      sklNumber: `421.2/101/SKL/${gradYear}`,
+      transkripNumber: `421.2/101/TRK/${gradYear}`,
+      handoverDate: `${gradYear}-06-28`,
+      handoverRecipient: 'Bapak Hakim (Orang Tua)',
+      scoreOffset: 0,
+      notes: 'Ijazah dan Transkrip Nilai asli telah diserahkan kepada orang tua/wali tanpa pungutan biaya.',
+    },
+    {
+      nisn: '0164002002',
+      nis: '242506002',
+      dapodikId: 'PD-20104567-6A-002',
+      fullName: 'Olivia Putri',
+      gender: 'P',
+      birthPlace: 'Jakarta',
+      birthDate: '2014-05-10',
+      nik: '3171045005140002',
+      address: 'Jl. Cempaka Putih Barat No. 21',
+      fatherName: 'Orang Tua Olivia',
+      motherName: 'Ibu Olivia',
+      parentPhone: '081290006002',
+      needsPhoto: true,
+      photoVariant: 1,
+      status: 'TERBIT',
+      ijazahNumber: `1${satpenCode}${gradYear}00010022`,
+      sklNumber: `421.2/102/SKL/${gradYear}`,
+      transkripNumber: `421.2/102/TRK/${gradYear}`,
+      handoverDate: '',
+      handoverRecipient: '',
+      scoreOffset: 1,
+      notes: 'Nomor Ijazah 15 digit telah terbit; sedang proses verifikasi pengajuan perbaikan penulisan.',
+    },
+    {
+      nisn: '0164002003',
+      nis: '242506003',
+      dapodikId: 'PD-20104567-6A-003',
+      fullName: 'Prabu Santika',
+      gender: 'L',
+      birthPlace: 'Jakarta',
+      birthDate: '2014-05-10',
+      nik: '3171041005140003',
+      address: 'Jl. Cempaka Putih Barat No. 22',
+      fatherName: 'Orang Tua Prabu',
+      motherName: 'Ibu Prabu',
+      parentPhone: '081290006003',
+      needsPhoto: true,
+      photoVariant: 2,
+      status: 'DNT',
+      ijazahNumber: '',
+      sklNumber: `421.2/103/SKL/${gradYear}`,
+      transkripNumber: '',
+      handoverDate: '',
+      handoverRecipient: '',
+      scoreOffset: 2,
+      notes: 'Sudah masuk DNT dan mengantongi SKL; menunggu terbitnya Nomor Ijazah Nasional 15 digit.',
+    },
+    {
+      nisn: '0164002004',
+      nis: '242506004',
+      dapodikId: 'PD-20104567-6A-004',
+      fullName: 'Raisya Kamilah',
+      gender: 'P',
+      birthPlace: 'Bekasi',
+      birthDate: '2014-08-12',
+      nik: '3171045208140004',
+      address: 'Jl. Percetakan Negara II No. 14',
+      fatherName: 'Ahmad Kamil',
+      motherName: 'Nurul Hidayah',
+      parentPhone: '081290006004',
+      needsPhoto: true,
+      photoVariant: 3,
+      status: 'LULUS',
+      ijazahNumber: '',
+      sklNumber: '',
+      transkripNumber: '',
+      handoverDate: '',
+      handoverRecipient: '',
+      scoreOffset: 3,
+      notes: 'Telah ditetapkan lulus dalam rapat dewan guru; siap diajukan ke DNT bersama SPTJM.',
+    },
+    {
+      nisn: '0164002005',
+      nis: '242506005',
+      dapodikId: 'PD-20104567-6A-005',
+      fullName: 'Bagas Prakoso',
+      gender: 'L',
+      birthPlace: 'Depok',
+      birthDate: '2014-09-18',
+      nik: '3171041809140005',
+      address: 'Jl. Rawasari Timur No. 8',
+      fatherName: 'Budi Prakoso',
+      motherName: 'Siti Rahayu',
+      parentPhone: '081290006005',
+      needsPhoto: true,
+      photoVariant: 4,
+      status: 'DNS',
+      ijazahNumber: '',
+      sklNumber: '',
+      transkripNumber: '',
+      handoverDate: '',
+      handoverRecipient: '',
+      scoreOffset: 4,
+      notes: 'Terdaftar pada Daftar Nominasi Sementara (DNS) dengan data kependudukan tervalidasi.',
+    },
+    {
+      nisn: '0164002006',
+      nis: '242506006',
+      dapodikId: 'PD-20104567-6A-006',
+      fullName: 'Tania Salsabila',
+      gender: 'P',
+      birthPlace: 'Bogor',
+      birthDate: '2014-11-22',
+      nik: '', // Sengaja dikosongkan sebagai contoh kasus Residu NIK 16 digit
+      address: 'Jl. Pramuka Sari III No. 19',
+      fatherName: 'Darmawan Putra',
+      motherName: 'Indah Permata',
+      parentPhone: '081290006006',
+      needsPhoto: false, // Contoh siswa belum mengunggah pas foto 3x4
+      photoVariant: 5,
+      status: 'RESIDU',
+      ijazahNumber: '',
+      sklNumber: '',
+      transkripNumber: '',
+      handoverDate: '',
+      handoverRecipient: '',
+      scoreOffset: 5,
+      notes: 'Contoh status Residu Data: NIK 16 digit belum dilengkapi oleh orang tua/wali di Dapodik.',
+    },
+  ];
+
+  // Pola skor dengan angka desimal perseribuan (72.495 -> 72,50 & 85.754 -> 85,75 sesuai Pedoman 2025)
+  const decimalScorePattern = [88.45, 85.754, 91.25, 72.495, 84.665, 89.335, 90.405, 83.875, 86.505];
+
+  const resolvedStudents = new Map<string, number>();
+
+  for (const cand of sampleCandidates) {
+    const [existing] = await db
+      .select()
+      .from(students)
+      .where(eq(students.nisn, cand.nisn))
+      .limit(1);
+
+    let studentId: number;
+    let currentPhotoPath = existing?.photoPath || '';
+
+    if (!existing) {
+      const [inserted] = await db
+        .insert(students)
         .values({
-          mataPelajaranId: r.id,
-          nama: r.nama,
-          jurusanId: '',
-          pilihanSekolah: false,
-          pilihanEvaluasi: r.eval,
+          dapodikStudentId: cand.dapodikId,
+          nisn: cand.nisn,
+          nis: cand.nis,
+          nik: cand.nik,
+          fullName: cand.fullName,
+          gender: cand.gender,
+          birthPlace: cand.birthPlace,
+          birthDate: cand.birthDate,
+          religion: 'Islam',
+          address: cand.address,
+          enrollmentDate: `${gradYear - 5}-07-15`,
+          status: 'Aktif',
+          fatherName: cand.fatherName,
+          motherName: cand.motherName,
+          parentPhone: cand.parentPhone,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning({ id: students.id });
+      studentId = inserted.id;
+
+      await db
+        .insert(dapodikExternalMappings)
+        .values({
+          entityType: 'student',
+          localId: studentId,
+          externalId: cand.dapodikId,
+          lastSyncedAt: now,
+        })
+        .onConflictDoNothing();
+    } else {
+      studentId = existing.id;
+      // Backfill NIK yang masih kosong tanpa menimpa editan pengguna
+      if (cand.nik && !(existing.nik || '').trim()) {
+        await db
+          .update(students)
+          .set({ nik: cand.nik, updatedAt: now })
+          .where(eq(students.id, studentId));
+      }
+    }
+
+    if (cand.needsPhoto && !currentPhotoPath.trim()) {
+      const pngBuffer = generateSampleStudentPhotoPng(cand.photoVariant);
+      const saved = saveStudentPhotoFile(studentId, pngBuffer);
+      currentPhotoPath = saved.fileName;
+      await db
+        .update(students)
+        .set({ photoPath: currentPhotoPath, updatedAt: now })
+        .where(eq(students.id, studentId));
+    }
+
+    await db
+      .insert(classStudents)
+      .values({
+        classId: targetClass.id,
+        studentId,
+        semesterId: activeSemester.id,
+        status: 'Aktif',
+        enrolledAt: `${gradYear - 1}-07-13`,
+        dapodikAnggotaRombelId: `AR-${targetClass.id}-${studentId}-${activeSemester.id}`,
+      })
+      .onConflictDoNothing();
+
+    for (let subIdx = 0; subIdx < gradeSubjects.length; subIdx++) {
+      const sub = gradeSubjects[subIdx];
+      const rawFinal = decimalScorePattern[(subIdx + cand.scoreOffset) % decimalScorePattern.length];
+      const roundedMid = roundHalfUpTwoDecimals(rawFinal - 1.25);
+      await db
+        .insert(summativeScores)
+        .values({
+          studentId,
+          subjectId: sub.id,
+          classId: targetClass.id,
+          semesterId: activeSemester.id,
+          lm1: Math.round(rawFinal),
+          lm2: Math.min(99, Math.round(rawFinal) + 1),
+          lm3: Math.max(70, Math.round(rawFinal) - 1),
+          sts: Math.round(rawFinal),
+          sas: rawFinal,
+          midtermScore: roundedMid,
+          finalScore: rawFinal,
+          teacherNote: `Menunjukkan capaian yang baik pada mata pelajaran ${sub.name}.`,
           updatedAt: now,
         })
         .onConflictDoNothing();
     }
+
+    resolvedStudents.set(cand.nisn, studentId);
+  }
+
+  // Isi contoh nominasi & dokumen Ijazah hanya jika belum ada entri tahun ajaran aktif
+  const existingGradCount = await db
+    .select({ value: count() })
+    .from(graduationRecords)
+    .where(eq(graduationRecords.academicYearId, activeYear.id));
+
+  const insertedRecordByNisn = new Map<string, number>();
+
+  if ((existingGradCount[0]?.value ?? 0) === 0) {
+    const skNumber = `421.2/088/SK-LULUS/${gradYear}`;
+    for (const cand of sampleCandidates) {
+      const studentId = resolvedStudents.get(cand.nisn);
+      if (!studentId) continue;
+
+      const transcriptItems: TranscriptSubjectItem[] = gradeSubjects.map((sub, subIdx) => {
+        const rawScore =
+          decimalScorePattern[(subIdx + cand.scoreOffset) % decimalScorePattern.length];
+        return {
+          subjectId: sub.id,
+          code: sub.code,
+          name: sub.name,
+          category: sub.category,
+          finalScore: roundHalfUpTwoDecimals(rawScore),
+        };
+      });
+      const avg = computeTranscriptAverage(transcriptItems);
+
+      const isPostGraduation = ['LULUS', 'DNT', 'TERBIT', 'DISERAHKAN'].includes(cand.status);
+      const isPostDnt = ['DNT', 'TERBIT', 'DISERAHKAN'].includes(cand.status);
+      const isIssued = ['TERBIT', 'DISERAHKAN'].includes(cand.status);
+
+      const [createdRec] = await db
+        .insert(graduationRecords)
+        .values({
+          studentId,
+          academicYearId: activeYear.id,
+          classId: targetClass.id,
+          nominationStatus: cand.status,
+          residueNotesJson: JSON.stringify(
+            cand.status === 'RESIDU' ? ['NIK (wajib 16 digit angka)'] : []
+          ),
+          skKelulusanNumber: isPostGraduation ? skNumber : '',
+          graduationDate: isPostGraduation ? officialGrad.date : '',
+          dntDate: isPostDnt ? dntDate : '',
+          ijazahNumber: cand.ijazahNumber,
+          sklNumber: cand.sklNumber,
+          sklDate: cand.sklNumber ? officialGrad.date : '',
+          transkripNumber: cand.transkripNumber,
+          transkripDate: cand.transkripNumber ? dntDate : '',
+          transkripScoresJson: JSON.stringify(transcriptItems),
+          finalAverage: avg,
+          isNonAccreditedInduk: false,
+          indukSchoolName: '',
+          indukSchoolNpsn: '',
+          indukPrincipalName: '',
+          indukPrincipalNip: '',
+          handoverDate: isIssued ? cand.handoverDate : '',
+          handoverRecipient: isIssued ? cand.handoverRecipient : '',
+          notes: cand.notes,
+          updatedByUserId: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoNothing()
+        .returning({ id: graduationRecords.id });
+
+      if (createdRec) {
+        insertedRecordByNisn.set(cand.nisn, createdRec.id);
+      }
+    }
+  }
+
+  // Isi contoh permohonan layanan BAB IV hanya jika tabel layanan masih kosong
+  const existingServiceCount = await db
+    .select({ value: count() })
+    .from(ijazahServiceRequests);
+
+  if ((existingServiceCount[0]?.value ?? 0) === 0) {
+    const [adminActor] = await db
+      .select({ id: users.id, fullName: users.fullName })
+      .from(users)
+      .where(eq(users.username, 'admin'))
+      .limit(1);
+
+    const naufalId = resolvedStudents.get('0164002001') ?? null;
+    const oliviaId = resolvedStudents.get('0164002002') ?? null;
+
+    let naufalGradId = insertedRecordByNisn.get('0164002001') ?? null;
+    let oliviaGradId = insertedRecordByNisn.get('0164002002') ?? null;
+
+    if (!naufalGradId && naufalId) {
+      const [rec] = await db
+        .select({ id: graduationRecords.id })
+        .from(graduationRecords)
+        .where(
+          and(
+            eq(graduationRecords.studentId, naufalId),
+            eq(graduationRecords.academicYearId, activeYear.id)
+          )
+        )
+        .limit(1);
+      naufalGradId = rec?.id ?? null;
+    }
+    if (!oliviaGradId && oliviaId) {
+      const [rec] = await db
+        .select({ id: graduationRecords.id })
+        .from(graduationRecords)
+        .where(
+          and(
+            eq(graduationRecords.studentId, oliviaId),
+            eq(graduationRecords.academicYearId, activeYear.id)
+          )
+        )
+        .limit(1);
+      oliviaGradId = rec?.id ?? null;
+    }
+
+    const perbaikanChecklist: Record<string, boolean> = {};
+    SERVICE_TYPE_META.PERBAIKAN.requiredChecklist.forEach((item, idx) => {
+      perbaikanChecklist[item] = idx < 3;
+    });
+
+    const legalisirChecklist: Record<string, boolean> = {};
+    SERVICE_TYPE_META.LEGALISIR.requiredChecklist.forEach((item) => {
+      legalisirChecklist[item] = true;
+    });
+
+    await db.insert(ijazahServiceRequests).values([
+      {
+        graduationRecordId: oliviaGradId,
+        studentId: oliviaId,
+        applicantName: 'Olivia Putri',
+        applicantNisn: '0164002002',
+        serviceType: 'PERBAIKAN',
+        status: 'PROSES_DINAS',
+        oldIjazahNumber: `1${satpenCode}${gradYear}00010022`,
+        newIjazahNumber: '',
+        reason:
+          'Permohonan pembetulan ejaan nama orang tua pada Ijazah agar sesuai dengan Kutipan Akta Kelahiran dan Kartu Keluarga terbaru.',
+        witness1Name: 'Dra. Endang Lestari, M.Pd',
+        witness2Name: 'Setiawan Budi, S.Pd',
+        policeReportNumber: '',
+        destructionRecordNumber: `421.2/019/BA-IJZ/${gradYear}`,
+        destructionDate: `${gradYear}-07-05`,
+        checklistJson: JSON.stringify(perbaikanChecklist),
+        notes: 'Berkas pengajuan perbaikan dan SPTJM bermeterai Rp10.000 telah diteruskan ke Dinas Pendidikan.',
+        createdByUserId: adminActor?.id ?? null,
+        actorName: adminActor?.fullName ?? 'Administrator Sekolah',
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        graduationRecordId: naufalGradId,
+        studentId: naufalId,
+        applicantName: 'Naufal Hakim',
+        applicantNisn: '0164002001',
+        serviceType: 'LEGALISIR',
+        status: 'SELESAI',
+        oldIjazahNumber: `1${satpenCode}${gradYear}00010014`,
+        newIjazahNumber: '',
+        reason:
+          'Pengesahan 5 lembar fotokopi Ijazah dan Transkrip Nilai untuk kelengkapan daftar ulang jenjang SMP.',
+        witness1Name: '',
+        witness2Name: '',
+        policeReportNumber: '',
+        destructionRecordNumber: '',
+        destructionDate: '',
+        checklistJson: JSON.stringify(legalisirChecklist),
+        notes: 'Dokumen asli telah diverifikasi petugas tata usaha dan disahkan Kepala Sekolah tanpa biaya.',
+        createdByUserId: adminActor?.id ?? null,
+        actorName: adminActor?.fullName ?? 'Administrator Sekolah',
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
   }
 }
 
@@ -1315,6 +1881,8 @@ export async function ensureSeeded() {
       });
     }
   }
+
+  await ensureIjazahSampleData();
 
   globalForSeed.__seededPath = currentPath;
 }

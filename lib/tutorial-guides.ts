@@ -478,6 +478,32 @@ export const TUTORIAL_GUIDES: Record<string, TutorialGuideEntry> = {
       ],
     ],
   },
+  '/ijazah': {
+    key: '/ijazah',
+    menuLabel: 'Pengelolaan Ijazah',
+    warning:
+      'Pastikan seluruh calon lulusan bebas residu (NIK 16 digit, NISN 10 digit, TTL, dan Nama Orang Tua/Wali lengkap) sebelum penetapan DNT serta penginputan Nomor Ijazah Nasional 15 digit.',
+    paragraphs: [
+      [
+        { type: 'text', value: 'Klik ' },
+        { type: 'chip', value: 'Tarik Calon Lulusan' },
+        { type: 'text', value: ' pada tab ' },
+        { type: 'chip', value: 'DNS, DNT & Nomor Ijazah' },
+        { type: 'text', value: ' untuk memeriksa kelengkapan DNS dan mengelola status kelulusan maupun nomor 15 digit (manual atau ' },
+        { type: 'chip', value: 'Impor 15 Digit' },
+        { type: 'text', value: ').' },
+      ],
+      [
+        { type: 'text', value: 'Gunakan tab ' },
+        { type: 'chip', value: 'SKL & Transkrip Nilai' },
+        { type: 'text', value: ' untuk mencetak SKL dan Transkrip ketelitian 2 desimal (A4/F4), serta tab ' },
+        { type: 'chip', value: 'SPTJM, Saksi & Berita Acara' },
+        { type: 'text', value: ' dan ' },
+        { type: 'chip', value: 'Layanan Pasca-Terbit & Legalisir' },
+        { type: 'text', value: ' sesuai Pedoman Pengelolaan Ijazah 2025.' },
+      ],
+    ],
+  },
 };
 
 export function resolveTutorialGuide(pathname: string): TutorialGuideEntry {

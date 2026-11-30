@@ -4,6 +4,34 @@ Seluruh perubahan penting pada proyek **SEKOLAHKITA — Sistem Manajemen Sekolah
 
 Format penulisan mengikuti [Keep a Changelog](https://keepachangelog.com/id-ID/1.1.0/) dan standar penomoran versi mengacu pada [Semantic Versioning 2.0.0](https://semver.org/lang/id/).
 
+## [1.1.0] — 2026-11-30 (`Stable` · Build `20261130.110`)
+
+Pembaruan minor yang menghadirkan sistem **Update Checker & Alur Update Aman** serta menu khusus **Pengelolaan Ijazah Pedoman 2025** lengkap dengan contoh data siswa kelas akhir.
+
+### Added
+- Sistem **Update Checker** khusus Admin di Pengaturan, Tentang Aplikasi, serta penanda navbar untuk memeriksa pembaruan dari URL manifest JSON atau GitHub Releases dengan *fallback* manifest lokal.
+- **Alur Update Aman** (*Safe Update Flow*) dengan pencadangan SQLite ber-checksum SHA-256 otomatis sebelum pembaruan, pencatatan log rilis, dan pemulihan (*rollback*) satu klik.
+- Menu khusus **Pengelolaan Ijazah** (`/ijazah`) sesuai Pedoman Kemendikdasmen 2025: alur 7 tahap, verifikasi residu DNS/DNT, kalkulasi tanggal kelulusan & batas 14 hari kerja DNT, validator & impor CSV Nomor Ijazah Nasional 15 digit, serta cetak SKL, Transkrip Nilai 2 desimal (`A4`/`F4`), SPTJM bermeterai Rp10.000, Surat Saksi, dan Berita Acara Pemusnahan.
+- Layanan **Pasca-Terbit & Legalisir BAB IV** (Perbaikan, Penerbitan Ulang, Ralat Pra-2024, Surat Pengganti, Legalisir, dan Pemusnahan) lengkap dengan daftar periksa berkas.
+- Contoh data otomatis Kelas 6 A meliputi 6 variasi status Ijazah (termasuk 1 kasus **Residu NIK**), pas foto 3×4 luring, NIK 16 digit, nilai Transkrip 2 desimal siap cetak, dan contoh permohonan layanan BAB IV.
+
+### Changed
+- Menu Cetak (`/cetak`) dan panduan tutorial interaktif dihubungkan langsung dengan pusat Pengelolaan Ijazah 2025.
+- Layanan foto murid ditambah generator pas foto PNG 3×4 luring untuk kebutuhan data contoh sekolah.
+
+### Fixed
+- Penghindaran *drift* IEEE-754 pada pembulatan 2 desimal nilai Transkrip (`72,495` → `72,50`; `85,754` → `85,75`).
+- Pencegahan *seeding* dan sinkronisasi kandidat Ijazah agar tidak menimpa data yang sudah disunting pengguna pada database aktif.
+
+### Removed
+- *(Tidak ada komponen yang dihapus pada rilis ini.)*
+
+### Security
+- Validasi HTTPS anti-SSRF dan pembatasan ukuran payload pada pemeriksaan manifest jarak jauh serta pembatasan akses eksklusif Admin.
+- Penegakan hak akses modul `rapor` & `administrasi`, cakupan rombel, dan pencatatan audit log pada seluruh aksi Pengelolaan Ijazah dan pembaruan aplikasi.
+
+---
+
 ## [1.0.0] — 2026-11-29 (`Stable` · Build `20261129.100`)
 
 Rilis stabil perdana dengan sistem manajemen versi SemVer 2.0.0 terpusat, kop surat dinas sesuai Permendagri No. 1 Tahun 2023, serta optimasi performa pratinjau cetak dokumen sekolah.
